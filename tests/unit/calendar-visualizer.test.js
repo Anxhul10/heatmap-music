@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { createCalendarVisualizer, isActiveDay } from '../../src/visualizer/calendar-visualizer.js';
 import { generateSong } from '../../src/music/music-generator.js';
+import { PLAYHEAD_COLOUR } from '../../src/visualizer/playhead.js';
 import { createFakeResizeObserver, installFakeAnimations, layOutCalendar } from '../helpers/fake-dom.js';
 import { makeCalendar } from '../helpers/calendar-data.js';
 
@@ -19,6 +20,8 @@ const WEEK_MS = 500;
 const stepOf = (week) => ({ step: week, notes: SONG.notes.filter((note) => note.week === week) });
 const playhead = () => document.querySelector('[data-contribution-music="playhead"]');
 const playheadLeft = () => Number(/translateX\(([-\d.]+)px\)/.exec(playhead().style.transform)[1]);
+const barWidth = () => parseFloat(playhead().style.width);
+const barCentre = () => playheadLeft() + barWidth() / 2;
 
 describe('createCalendarVisualizer', () => {
   let fake;
@@ -29,7 +32,8 @@ describe('createCalendarVisualizer', () => {
   let layout;
   let visualizer;
 
-  const frameLeft = (week) =>
+  // The left edge of week `week`: the middle of the gap before its cells.
+  const edgeX = (week) =>
     layout.firstLeft - layout.originX + week * layout.pitch - (layout.pitch - layout.cellSize) / 2;
   const litCells = () => fake.inEffect().map(({ element }) => element);
   const zeroDayCells = () =>
@@ -51,34 +55,30 @@ describe('createCalendarVisualizer', () => {
   describe('when started', () => {
     beforeEach(() => visualizer.start());
 
-    it('frames the first week, spanning the rows', () => {
+    it('puts a bar at the left edge of the first week, spanning the seven rows', () => {
       expect(playhead().parentElement).toBe(container);
       expect(playhead().getAttribute('aria-hidden')).toBe('true');
-      expect(playheadLeft()).toBeCloseTo(frameLeft(0));
-      expect(parseFloat(playhead().style.width)).toBeCloseTo(layout.pitch);
+      expect(barCentre()).toBeCloseTo(edgeX(0));
+      expect(parseFloat(playhead().style.top)).toBeCloseTo(layout.top - layout.originY);
+      expect(parseFloat(playhead().style.height)).toBeCloseTo(6 * layout.pitch + layout.cellSize);
     });
 
-    it('draws the frame only in the gaps around the column, never over a cell', () => {
-      const border = parseFloat(playhead().style.borderWidth);
-      const gap = layout.pitch - layout.cellSize;
-      const cellLeft = layout.firstLeft - layout.originX;
-      const cellTop = layout.top - layout.originY;
-      const frameLeftEdge = playheadLeft();
-      const frameTopEdge = parseFloat(playhead().style.top);
-      const frameWidth = parseFloat(playhead().style.width);
-      const frameHeight = parseFloat(playhead().style.height);
-
-      expect(border).toBeCloseTo(Math.min(gap / 2, 1.5));
-      // The frame's inner edges are at or outside the column's cells, on every side.
-      expect(frameLeftEdge + border).toBeLessThanOrEqual(cellLeft + 1e-9);
-      expect(frameLeftEdge + frameWidth - border).toBeGreaterThanOrEqual(cellLeft + layout.cellSize - 1e-9);
-      expect(frameTopEdge + border).toBeLessThanOrEqual(cellTop + 1e-9);
-      expect(frameTopEdge + frameHeight - border).toBeGreaterThanOrEqual(cellTop + 6 * layout.pitch + layout.cellSize - 1e-9);
-      // And its outer edges stay within the gaps, clear of the neighbouring columns.
-      expect(frameLeftEdge).toBeGreaterThanOrEqual(cellLeft - gap - 1e-9);
-      expect(frameLeftEdge + frameWidth).toBeLessThanOrEqual(cellLeft + layout.pitch + 1e-9);
-      expect(playhead().style.background).toBe('none');
+    it('is a thin purple bar: no frame, outline or glow', () => {
+      expect(barWidth()).toBe(2);
+      // GitHub's own purple, with its light and dark variants. (The rendered colour is checked in
+      // Firefox by scripts/check-live.mjs.)
+      expect(PLAYHEAD_COLOUR).toBe('var(--fgColor-done, #8957e5)');
+      expect(playhead().style.border).toBe('');
       expect(playhead().style.boxShadow).toBe('');
+    });
+
+    it('sits in the gap, clear of the cells on either side, and lets clicks through', () => {
+      const cellLeft = layout.firstLeft - layout.originX;
+      const previousCellRight = cellLeft - (layout.pitch - layout.cellSize);
+
+      expect(playheadLeft() + barWidth()).toBeLessThan(cellLeft);
+      expect(playheadLeft()).toBeGreaterThan(previousCellRight);
+      expect(playhead().style.pointerEvents).toBe('none');
     });
 
     it('makes the scroll container its containing block', () => {
@@ -103,7 +103,7 @@ describe('createCalendarVisualizer', () => {
       visualizer.step(stepOf(1));
 
       expect(litCells()).toEqual([]);
-      expect(playheadLeft()).toBeCloseTo(frameLeft(1));
+      expect(barCentre()).toBeCloseTo(edgeX(1));
       expect(visualizer.week).toBe(1);
     });
 
@@ -112,7 +112,7 @@ describe('createCalendarVisualizer', () => {
       visualizer.step(stepOf(2));
 
       expect(litCells()).toEqual(cells[2]);
-      expect(playheadLeft()).toBeCloseTo(frameLeft(2));
+      expect(barCentre()).toBeCloseTo(edgeX(2));
     });
 
     it('lights only the real, active days of a partial week', () => {
@@ -149,9 +149,9 @@ describe('createCalendarVisualizer', () => {
       layout = layOutCalendar(container, cells, { cellSize: 8.2, gap: 2.6 });
       resize.instances[0].trigger();
 
-      expect(playheadLeft()).toBeCloseTo(frameLeft(2));
-      expect(parseFloat(playhead().style.width)).toBeCloseTo(layout.pitch);
-      expect(parseFloat(playhead().style.borderWidth)).toBeCloseTo(1.3);
+      expect(barCentre()).toBeCloseTo(edgeX(2));
+      // A 2.6px gap leaves room for a 1.6px bar, with clear space on either side.
+      expect(barWidth()).toBeCloseTo(1.6);
     });
 
     it('watches both the container and the table for resizing', () => {
@@ -239,7 +239,7 @@ describe('createCalendarVisualizer', () => {
     visualizer.start();
     visualizer.step(stepOf(3));
 
-    expect(container.scrollLeft).toBeCloseTo(frameLeft(3) + layout.pitch / 2 - 100);
+    expect(container.scrollLeft).toBeCloseTo(edgeX(3) - 100);
   });
 
   it('works without ResizeObserver', () => {

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { AudioBlockedError, createAudioEngine } from '../../src/music/audio-engine.js';
+import { AudioBlockedError, OUTPUT_GAIN_DB, createAudioEngine } from '../../src/music/audio-engine.js';
 import { createFakeAudio } from '../helpers/fake-audio.js';
 
 const note = (overrides = {}) => ({
@@ -104,8 +104,9 @@ describe('createAudioEngine', () => {
 
       context.oscillators().forEach((oscillator) => oscillator.end());
 
-      // The master gain and the session bus stay; everything the note made is disconnected.
-      const noteNodes = nodesBefore.slice(2);
+      // The master gain, the makeup gain and the session bus stay; everything the note made is
+      // disconnected.
+      const noteNodes = nodesBefore.slice(3);
       expect(noteNodes.every(({ isDisconnected }) => isDisconnected)).toBe(true);
     });
 
@@ -155,6 +156,22 @@ describe('createAudioEngine', () => {
     vi.advanceTimersByTime(999);
     expect(audio.instances[0].oscillators()[0].stopTime).toBeGreaterThan(1);
     expect(session.isOpen).toBe(false);
+  });
+
+  it('lifts the whole mix by a fixed makeup gain after the compressor', async () => {
+    await engine.unlock();
+    const [context] = audio.instances;
+    const [master, output] = context.nodes.filter(({ kind }) => kind === 'gain');
+    const compressor = context.nodes.find(({ kind }) => kind === 'compressor');
+
+    expect(OUTPUT_GAIN_DB).toBeGreaterThanOrEqual(2);
+    expect(OUTPUT_GAIN_DB).toBeLessThanOrEqual(3);
+    expect(output.gain.value).toBeCloseTo(10 ** (OUTPUT_GAIN_DB / 20));
+    expect([...master.outputs]).toEqual([compressor]);
+    expect([...compressor.outputs]).toEqual([output]);
+    expect([...output.outputs]).toEqual([context.destination]);
+    // The volume still sets only the master gain.
+    expect(master.gain.value).toBe(0.7);
   });
 
   it('changes the volume smoothly, within 0 to 1', async () => {

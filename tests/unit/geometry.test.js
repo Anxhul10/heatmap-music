@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { columnBox, measureColumns } from '../../src/visualizer/geometry.js';
+import { columnEdge, measureColumns } from '../../src/visualizer/geometry.js';
 import { layOutCalendar } from '../helpers/fake-dom.js';
 
 const makeCells = (weeks, padding = () => false) =>
@@ -72,30 +72,25 @@ describe('measureColumns', () => {
   });
 });
 
-describe('columnBox', () => {
+describe('columnEdge', () => {
   // Cells 10.4 wide, 3.15 apart.
   const layout = { lefts: [0, 13.55, 27.1], step: 13.55, cellWidth: 10.4 };
 
-  it("frames a week's column with half the gap on either side", () => {
-    const box = columnBox(layout, 1);
-
-    expect(box.left).toBeCloseTo(13.55 - 3.15 / 2);
-    expect(box.width).toBeCloseTo(13.55);
+  it("finds the middle of the gap before a week's cells", () => {
+    expect(columnEdge(layout, 1).x).toBeCloseTo(13.55 - 3.15 / 2);
+    expect(columnEdge(layout, 1).gap).toBeCloseTo(3.15);
   });
 
-  it('frames neighbouring weeks edge to edge, without overlapping', () => {
-    const first = columnBox(layout, 0);
-    const second = columnBox(layout, 1);
-
-    expect(first.left + first.width).toBeCloseTo(second.left);
+  it('is one column step from the next week', () => {
+    expect(columnEdge(layout, 2).x - columnEdge(layout, 1).x).toBeCloseTo(13.55);
   });
 
   it('keeps stepping past the last week', () => {
-    expect(columnBox(layout, 3).left).toBeCloseTo(27.1 + 13.55 - 3.15 / 2);
+    expect(columnEdge(layout, 3).x).toBeCloseTo(27.1 + 13.55 - 3.15 / 2);
   });
 
   it('stays on the first week before the song starts', () => {
-    expect(columnBox(layout, -1)).toEqual(columnBox(layout, 0));
+    expect(columnEdge(layout, -1)).toEqual(columnEdge(layout, 0));
   });
 });
 
