@@ -51,10 +51,10 @@ const renderInPage = `(async () => {
   }
   const engine = createAudioEngine({ AudioContextClass: Offline });
   const session = engine.createSession();
-  const secondsPerSlot = 1 / song.daysPerSecond;
+  const secondsPerStep = 1 / song.weeksPerSecond;
   song.notes.forEach((note) => session.playNote({
     frequency: note.frequency, velocity: note.velocity, voice: note.voice,
-    startTime: 0.1 + note.slot * secondsPerSlot, durationSeconds: note.durationSlots * secondsPerSlot,
+    startTime: 0.1 + note.step * secondsPerStep, durationSeconds: note.durationSteps * secondsPerStep,
   }));
   const samples = (await made.startRendering()).getChannelData(0);
   let peak = 0, sum = 0, bad = 0;
@@ -137,7 +137,7 @@ try {
 
   await writeFile(output, wav(Buffer.from(pcm, 'base64')));
   console.log(
-    `${song.key} ${song.scale}, ${song.daysPerSecond} days/s, ${song.notes.length} notes, ${(length / SAMPLE_RATE).toFixed(1)} s`,
+    `${song.key} ${song.scale}, ${song.weeksPerSecond} weeks/s, ${song.notes.length} notes, ${(length / SAMPLE_RATE).toFixed(1)} s`,
   );
   console.log(`peak ${peak.toFixed(3)} (${(20 * Math.log10(peak)).toFixed(1)} dBFS), rms ${(20 * Math.log10(rms)).toFixed(1)} dBFS, non-finite samples: ${bad}`);
   console.log(`Saved ${output}`);

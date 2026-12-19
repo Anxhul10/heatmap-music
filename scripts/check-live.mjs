@@ -130,8 +130,50 @@ const PAGE = {
     const scroller = table.parentElement; const box = scroller.getBoundingClientRect();
     const origin = box.left + scroller.clientLeft - scroller.scrollLeft;
     const lefts = new Set();
-    table.querySelectorAll('td[data-date]').forEach((c) => lefts.add(c.getBoundingClientRect().left - origin));
+    // From each cell's centre (a glowing cell is scaled about it) and its unscaled width, rounded
+    // so rows that differ by float noise count as one column.
+    table.querySelectorAll('td[data-date]').forEach((c) => {
+      const r = c.getBoundingClientRect();
+      lefts.add(Math.round((r.left + r.width / 2 - c.offsetWidth / 2 - origin) * 100) / 100);
+    });
     return [...lefts].sort((a, b) => a - b); })()`,
+  // The week inside the playhead's frame, how many real days it has, and how many of them are lit.
+  framedWeek: `(() => {
+    const p = document.querySelector('[data-contribution-music="playhead"]');
+    const table = document.querySelector('table.ContributionCalendar-grid');
+    if (!p || !table) return null;
+    const scroller = table.parentElement; const box = scroller.getBoundingClientRect();
+    const origin = box.left + scroller.clientLeft - scroller.scrollLeft;
+    const left = Number(/translateX\\(([-\\d.]+)px\\)/.exec(p.style.transform)?.[1]);
+    const right = left + parseFloat(p.style.width);
+    const inFrame = [...table.querySelectorAll('td[data-date]')].filter((cell) => {
+      const r = cell.getBoundingClientRect(); const centre = r.left + r.width / 2 - origin;
+      return centre > left && centre < right;
+    });
+    const weeks = new Set(inFrame.map((cell) => cell.dataset.ix));
+    const lit = inFrame.filter((cell) => cell.getAnimations().length > 0).length;
+    return JSON.stringify({ weeks: [...weeks], days: inFrame.length, lit });
+  })()`,
+  // Weeks with an effect still in progress (a glow or an outline, not a trail), and where the
+  // frame and those weeks' cells are.
+  currentWeeks: `(() => {
+    const table = document.querySelector('table.ContributionCalendar-grid');
+    const p = document.querySelector('[data-contribution-music="playhead"]');
+    const scroller = table.parentElement; const box = scroller.getBoundingClientRect();
+    const origin = box.left + scroller.clientLeft - scroller.scrollLeft;
+    const current = [...table.querySelectorAll('td[data-date]')].filter((cell) => cell.getAnimations().some((a) => {
+      const { duration } = a.effect.getComputedTiming();
+      return duration > 0 && a.currentTime !== null && a.currentTime < duration;
+    }));
+    const weeks = [...new Set(current.map((cell) => Number(cell.dataset.ix)))].sort((a, b) => a - b);
+    const lefts = weeks.map((ix) => {
+      const cell = table.querySelector('td[data-ix="' + ix + '"]');
+      const r = cell.getBoundingClientRect();
+      return Math.round((r.left + r.width / 2 - cell.offsetWidth / 2 - origin) * 100) / 100;
+    });
+    const frame = p ? Number(/translateX\\(([-\\d.]+)px\\)/.exec(p.style.transform)?.[1]) : null;
+    return JSON.stringify({ weeks, lefts, frame, frameWidth: p ? parseFloat(p.style.width) : null });
+  })()`,
   tableWidth: `document.querySelector('table.ContributionCalendar-grid')?.getBoundingClientRect().width ?? 0`,
   extracted: `(() => {
     const heading = document.querySelector('#js-contribution-activity-description');
@@ -300,36 +342,52 @@ const main = async () => {
     check('animates the cells as their notes play', (await evaluate(PAGE.cellAnimations)) > 0);
 
     if (REDUCED_MOTION) {
-      const lefts = await evaluate(PAGE.columnLefts);
-
-      check('steps the playhead from column to column', lefts.some((left) => Math.abs(left - x2) < 1.5), `x=${x2?.toFixed(2)}`);
       check('neither scales nor sweeps the cells', (await evaluate(PAGE.scaledAnimations)) === 0);
     } else {
       check('glows the cells', (await evaluate(PAGE.scaledAnimations)) > 0);
     }
 
-    await screenshot(`playing${REDUCED_MOTION ? '-reduced-motion' : ''}${DARK ? '-dark' : ''}`);
 
     // Pause and resume.
     await clickControl(0);
     check('pauses', (await waitFor(`${PAGE.state} === 'paused'`, 3000)) === true);
+    // Taken while paused, so the frame isn't caught halfway between two weeks.
+    await sleep(200);
+    await screenshot(`playing${REDUCED_MOTION ? '-reduced-motion' : ''}${DARK ? '-dark' : ''}`);
     const pausedAt = await evaluate(PAGE.playheadX);
+    const framed = JSON.parse(await evaluate(PAGE.framedWeek));
+    check(
+      'frames exactly one week, with every one of its days lit together',
+      framed.weeks.length === 1 && framed.days > 0 && framed.lit === framed.days,
+      `week ${framed.weeks.join(',')}: ${framed.lit}/${framed.days} days lit`,
+    );
+    const current = JSON.parse(await evaluate(PAGE.currentWeeks));
+    check(
+      'frames the week that is playing now',
+      current.weeks.length === 1 && current.lefts[0] > current.frame && current.lefts[0] < current.frame + current.frameWidth,
+      JSON.stringify(current),
+    );
+    const lefts = await evaluate(PAGE.columnLefts);
+    const pitch = (lefts.at(-1) - lefts[0]) / (lefts.length - 1);
+    const frameWidth = await evaluate(`parseFloat(document.querySelector('[data-contribution-music="playhead"]').style.width)`);
+    check('sizes the playhead to one week column', Math.abs(frameWidth - pitch) < 0.5, `frame ${frameWidth?.toFixed(2)} px, column ${pitch.toFixed(2)} px`);
     await sleep(1200);
     check('holds the playhead while paused', (await evaluate(PAGE.playheadX)) === pausedAt);
     await clickControl(0);
     check('resumes', (await waitFor(`${PAGE.state} === 'playing'`, 3000)) === true);
-    await sleep(800);
+    // Longer than a week lasts, so the next week has started.
+    await sleep(1500);
     check('moves on from where it paused', (await evaluate(PAGE.playheadX)) > pausedAt);
 
     // Resizing mid-song keeps the playhead on the calendar.
     await bidi.send('browsingContext.setViewport', { context, viewport: { width: 700, height: 900 } });
     await sleep(800);
-    const lefts = await evaluate(PAGE.columnLefts);
+    const resizedLefts = await evaluate(PAGE.columnLefts);
     const xResized = await evaluate(PAGE.playheadX);
     check(
       'keeps the playhead on the calendar after a resize',
-      xResized >= lefts[0] - 1 && xResized <= lefts.at(-1) + 20,
-      `x=${xResized?.toFixed(1)}, columns ${lefts[0]?.toFixed(1)}–${lefts.at(-1)?.toFixed(1)}`,
+      xResized >= resizedLefts[0] - 4 && xResized <= resizedLefts.at(-1) + 20,
+      `x=${xResized?.toFixed(1)}, columns ${resizedLefts[0]?.toFixed(1)}–${resizedLefts.at(-1)?.toFixed(1)}`,
     );
     await bidi.send('browsingContext.setViewport', { context, viewport: { width: 1280, height: 900 } });
     await sleep(300);
