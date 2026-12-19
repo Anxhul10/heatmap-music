@@ -201,12 +201,24 @@ AudioContext, which freezes the clock that the music and visuals share, so the c
 Every playback has a token, and every async continuation (the unlock, resume, a listener's
 re-entrant stop) checks it.
 
-**Visuals (weekly).** The playhead is a frame around the playing week's column, sized from the
-measured column pitch. It jumps to the next column when that week's step is reported, with no
+**Visuals (weekly, active days only).** The playhead is a frame around the playing week's column,
+sized from the measured column pitch. It jumps to the next column when that week's step is reported, with no
 slide, because a slide would trail the chord that is already sounding.
 
-All of the week's real cells are animated in the same call: active days glow by their `strength`,
-and days without contributions get a faint inner outline for the week. Padding cells are skipped.
+Only days with contributions are animated. A day counts as active by its exact count when the
+calendar has counts, otherwise by its level, using the calendar data rather than the week index.
+Days without contributions and padding cells are never animated. The playing week's active days
+are lit in the same call. Each glow holds at a strength set by its note (busier days are brighter
+and scale more), then settles back over the second half of the week. When the next week starts,
+the previous week's glows are cancelled, so only one week is ever lit. There is no trail, halo or
+end-of-song fade.
+
+The frame has no fill or shadow. Its border is half the gap between cells (at most 1.5 px), so it
+sits in the gaps around the column and never covers a cell. The glow's scale (at most 1.24×)
+stays within the 3 px gap as well.
+
+An earlier weekly build also lit every day of the column, giving empty days a faint outline. That
+misrepresented the heatmap, so it was removed.
 
 Columns are measured from cell centres, using the smallest cell size. A glowing cell is scaled
 about its centre, and a re-measure on resize mid-song must not mistake it for a wider column.

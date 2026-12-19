@@ -2,11 +2,12 @@
 
 A Firefox extension that plays a GitHub profile's contribution calendar as music, right on the
 calendar. Press play beside the legend: each week becomes a chord of its seven days, a frame
-moves from week to week, and the week's cells light up together as its chord sounds.
+moves from week to week, and the week's days with contributions light up as its chord sounds.
+Days without contributions are never touched.
 
-![The player beside the calendar legend, paused mid-song, with the frame on a week in early January and that week's cells lit](docs/screenshots/playing.png)
+![The player paused mid-song on a sparse calendar: the frame is on a week in February, its two active days are lit, and its five empty days look exactly as GitHub draws them](docs/screenshots/sparse.png)
 
-![The same calendar in GitHub's dark theme](docs/screenshots/playing-dark.png)
+![The same calendar in GitHub's dark theme](docs/screenshots/sparse-dark.png)
 
 Inspired by GitLab's Contribution Music Easter egg. This is an independent implementation for
 GitHub; no GitLab code is used.
@@ -22,11 +23,13 @@ GitHub; no GitLab code is used.
   The key, scale and tempo come from the calendar itself, and the same calendar always gives the
   same song.
 - **Synchronized visuals**: the frame and the cell glows follow the audio clock, and move to the
-  next week only when its chord starts. All of a week's cells light at once: active days glow,
-  empty days get a faint outline. The part already played keeps a faint trail, which fades when the
-  song ends.
-- **Respects your settings**: with *reduce motion* turned on, cells only brighten, with no scaling
-  or halo, and the frame has no glow. The controls are real buttons and a slider, with labels, visible focus
+  next week only when its chord starts. Only the playing week's days with contributions glow,
+  busier days more strongly. Days without contributions keep their exact GitHub look: they are
+  never animated, and the frame is drawn in the gaps around the column, never over a cell. When
+  the next week starts, the previous week goes back to normal; a week without contributions
+  lights nothing.
+- **Respects your settings**: with *reduce motion* turned on, active days only brighten, with no
+  scaling. The controls are real buttons and a slider, with labels, visible focus
   outlines and spoken status updates ("Playing", "Paused", "Stopped").
 - **Private**: it reads the calendar already on the page. No account, no token, no network
   requests, no data collection, and no permission beyond running on `github.com`.
