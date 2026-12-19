@@ -1,23 +1,21 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { FADE_MS, HOLD_MS, createCellEffects } from '../../src/visualizer/cell-effects.js';
+import { createCellEffects } from '../../src/visualizer/cell-effects.js';
 import { installFakeAnimations } from '../helpers/fake-dom.js';
 
 const WEEK_MS = 600;
 
-// A week's column: Sunday to Saturday.
-const makeWeek = () => Array.from({ length: 7 }, () => document.createElement('td'));
-const note = (weekday, strength = 0.5) => ({ weekday, strength });
+const makeCells = (count) => Array.from({ length: count }, () => document.createElement('td'));
 
 describe('createCellEffects', () => {
   let fake;
-  let week;
+  let cells;
 
-  const glowsOf = () => fake.animations.filter(({ options }) => options.fill === 'forwards' && options.duration > 0);
-  const marksOf = () => fake.animations.filter(({ keyframes }) => String(keyframes[0].boxShadow).startsWith('inset'));
+  const litCells = () => fake.inEffect().map(({ element }) => element);
+  const peakOf = (cell) => fake.animations.find(({ element }) => element === cell).keyframes[0];
 
   beforeEach(() => {
     fake = installFakeAnimations();
-    week = makeWeek();
+    cells = makeCells(7);
   });
 
   describe('with motion', () => {
@@ -27,78 +25,79 @@ describe('createCellEffects', () => {
       effects = createCellEffects({ reducedMotion: false });
     });
 
-    describe('lighting a week', () => {
-      beforeEach(() => {
-        effects.lightWeek(week, [note(0, 0.2), note(3, 1), note(6, 0.6)], WEEK_MS);
-      });
+    it('lights exactly the days it is given', () => {
+      effects.lightWeek([{ cell: cells[1], strength: 0.5 }, { cell: cells[3], strength: 0.5 }, { cell: cells[5], strength: 0.5 }], WEEK_MS);
 
-      it('animates all seven cells at once', () => {
-        expect(fake.inEffect().map(({ element }) => element).sort()).toEqual([...week].sort());
-        expect(new Set(fake.inEffect().map(({ element }) => element)).size).toBe(7);
-      });
+      expect(litCells()).toEqual([cells[1], cells[3], cells[5]]);
+      [0, 2, 4, 6].forEach((index) => expect(fake.animations.some(({ element }) => element === cells[index])).toBe(false));
+    });
 
-      it('glows the days with contributions, for the length of the week, busier days more', () => {
-        const glows = glowsOf();
+    it('lights nothing for a week without active days', () => {
+      effects.lightWeek([], WEEK_MS);
 
-        expect(glows.map(({ element }) => week.indexOf(element))).toEqual([0, 3, 6]);
-        glows.forEach(({ options }) => expect(options.duration).toBe(WEEK_MS));
-        expect(glows[0].keyframes[0].transform).toBe('scale(1.05)');
-        expect(glows[1].keyframes[0].transform).toBe('scale(1.25)');
-      });
+      expect(fake.animations).toHaveLength(0);
+    });
 
-      it('outlines the days without contributions for the week, without a trail', () => {
-        const marks = marksOf();
+    it('glows busier days more strongly', () => {
+      effects.lightWeek([{ cell: cells[0], strength: 0.25 }, { cell: cells[1], strength: 1 }], WEEK_MS);
 
-        expect(marks.map(({ element }) => week.indexOf(element))).toEqual([1, 2, 4, 5]);
-        marks.forEach(({ options }) => {
-          expect(options.duration).toBe(WEEK_MS);
-          expect(options.fill).toBeUndefined();
-        });
-        marks.forEach((mark) => mark.finish());
-        expect(fake.inEffect().map(({ element }) => week.indexOf(element))).toEqual([0, 3, 6]);
-      });
+      const scale = (cell) => Number(/scale\(([\d.]+)\)/.exec(peakOf(cell).transform)[1]);
+      const brightness = (cell) => Number(/brightness\(([\d.]+)\)/.exec(peakOf(cell).filter)[1]);
 
-      it('leaves a trail on the active days once the week is over', () => {
-        glowsOf().forEach((glow) => glow.finish());
+      expect(scale(cells[0])).toBeCloseTo(1.06);
+      expect(scale(cells[1])).toBeCloseTo(1.24);
+      expect(brightness(cells[0])).toBeCloseTo(1.525);
+      expect(brightness(cells[1])).toBeCloseTo(2.2);
+    });
 
-        const trails = fake.inEffect().filter(({ keyframes }) => keyframes.length === 1);
-        expect(trails.map(({ element }) => week.indexOf(element))).toEqual([0, 3, 6]);
-        expect(trails[0].keyframes).toEqual([{ filter: 'brightness(1.25) saturate(1.2)' }]);
-      });
+    it('keeps the glow inside the cell: no halo, shadow or outline', () => {
+      effects.lightWeek([{ cell: cells[0], strength: 1 }], WEEK_MS);
 
-      it('pauses and resumes every effect, outlines included', () => {
-        effects.pause();
-        expect(fake.inEffect().every(({ playState }) => playState === 'paused')).toBe(true);
-        effects.resume();
-        expect(fake.inEffect().every(({ playState }) => playState === 'running')).toBe(true);
+      fake.animations[0].keyframes.forEach((keyframe) => {
+        expect(Object.keys(keyframe).sort()).toEqual(['filter', 'offset', 'transform']);
       });
     });
 
-    it('skips padding in partial weeks', () => {
-      const partial = [null, null, null, ...week.slice(3)];
+    it('settles each glow back to the cell itself over the week, leaving nothing behind', () => {
+      effects.lightWeek([{ cell: cells[0], strength: 1 }], WEEK_MS);
+      const [glow] = fake.animations;
 
-      effects.lightWeek(partial, [note(4)], WEEK_MS);
-
-      expect(fake.inEffect().map(({ element }) => week.indexOf(element)).sort()).toEqual([3, 4, 5, 6]);
-    });
-
-    it('outlines every day of a week without contributions', () => {
-      effects.lightWeek(week, [], WEEK_MS);
-
-      expect(marksOf()).toHaveLength(7);
-      expect(glowsOf()).toHaveLength(0);
+      expect(glow.options.duration).toBe(WEEK_MS);
+      expect(glow.options.fill).toBeUndefined();
+      // Held at full strength for the first half of the week, then back to the cell's own look.
+      expect(glow.keyframes[1]).toEqual({ ...glow.keyframes[0], offset: 0.5 });
+      expect(glow.keyframes.at(-1)).toEqual({ transform: 'scale(1)', filter: 'brightness(1) saturate(1)', offset: 1 });
+      glow.finish();
+      expect(fake.inEffect()).toHaveLength(0);
+      expect(effects.litCount).toBe(0);
     });
 
     it('never glows for less than a quarter second', () => {
-      effects.lightWeek(week, [note(0)], 50);
+      effects.lightWeek([{ cell: cells[0], strength: 0.5 }], 50);
 
-      expect(glowsOf()[0].options.duration).toBe(250);
+      expect(fake.animations[0].options.duration).toBe(250);
+    });
+
+    it("puts the previous week's cells back when the next week starts", () => {
+      const nextWeek = makeCells(7);
+
+      effects.lightWeek([{ cell: cells[0], strength: 1 }, { cell: cells[4], strength: 0.5 }], WEEK_MS);
+      effects.lightWeek([{ cell: nextWeek[2], strength: 0.5 }], WEEK_MS);
+
+      expect(litCells()).toEqual([nextWeek[2]]);
+    });
+
+    it('pauses and resumes the glows', () => {
+      effects.lightWeek([{ cell: cells[0], strength: 0.5 }], WEEK_MS);
+      effects.pause();
+      expect(fake.animations[0].playState).toBe('paused');
+      effects.resume();
+      expect(fake.animations[0].playState).toBe('running');
     });
 
     describe('when cleared', () => {
       beforeEach(() => {
-        effects.lightWeek(week, [note(0), note(1)], WEEK_MS);
-        glowsOf()[0].finish();
+        effects.lightWeek([{ cell: cells[0], strength: 1 }, { cell: cells[1], strength: 0.5 }], WEEK_MS);
         effects.clear();
       });
 
@@ -107,64 +106,22 @@ describe('createCellEffects', () => {
         expect(effects.litCount).toBe(0);
       });
 
-      it('ignores a glow that finishes afterwards', () => {
-        glowsOf()[1].finish();
-
-        expect(fake.inEffect()).toHaveLength(0);
-      });
-
       it('lights nothing more', () => {
-        effects.lightWeek(makeWeek(), [note(2)], WEEK_MS);
-
-        expect(fake.inEffect()).toHaveLength(0);
-      });
-    });
-
-    describe('at the end of the song', () => {
-      let lastWeek;
-
-      beforeEach(() => {
-        effects.lightWeek(week, [note(0)], WEEK_MS);
-        glowsOf()[0].finish();
-        // The last week is still lit when the song ends.
-        lastWeek = makeWeek();
-        effects.lightWeek(lastWeek, [note(5)], WEEK_MS);
-        effects.fadeOut();
-      });
-
-      it('holds, then fades every lit cell, including the last week, and drops the outlines', () => {
-        const fades = fake.inEffect();
-
-        expect(fades.map(({ element }) => element)).toEqual([week[0], lastWeek[5]]);
-        fades.forEach(({ options }) => {
-          expect(options).toMatchObject({ delay: HOLD_MS, duration: FADE_MS, fill: 'backwards' });
-        });
-      });
-
-      it('restores the cells once the fades end', () => {
-        fake.inEffect().forEach((fade) => fade.finish());
-
-        expect(fake.inEffect()).toHaveLength(0);
-        expect(effects.fadingCount).toBe(0);
-      });
-
-      it('cancels the fades if cleared, as when playing again', () => {
-        effects.clear();
+        effects.lightWeek([{ cell: cells[2], strength: 1 }], WEEK_MS);
 
         expect(fake.inEffect()).toHaveLength(0);
       });
     });
   });
 
-  it('with reduced motion, only brightens: no scaling or halo', () => {
+  it('with reduced motion, only brightens: no scaling', () => {
     const effects = createCellEffects({ reducedMotion: true });
 
-    effects.lightWeek(week, [note(0, 1)], WEEK_MS);
+    effects.lightWeek([{ cell: cells[0], strength: 1 }, { cell: cells[1], strength: 0.25 }], WEEK_MS);
 
-    glowsOf()[0].keyframes.forEach((keyframe) => {
-      expect(keyframe).not.toHaveProperty('transform');
-      expect(keyframe).not.toHaveProperty('boxShadow');
-    });
-    marksOf().forEach(({ keyframes }) => keyframes.forEach((keyframe) => expect(keyframe).not.toHaveProperty('transform')));
+    expect(litCells()).toEqual([cells[0], cells[1]]);
+    fake.animations.forEach(({ keyframes }) => keyframes.forEach((keyframe) => expect(Object.keys(keyframe).sort()).toEqual(['filter', 'offset'])));
+    expect(peakOf(cells[0]).filter).toBe('brightness(1.85)');
+    expect(peakOf(cells[1]).filter).toBe('brightness(1.4)');
   });
 });

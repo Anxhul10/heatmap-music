@@ -1,11 +1,22 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { createCalendarVisualizer } from '../../src/visualizer/calendar-visualizer.js';
+import { createCalendarVisualizer, isActiveDay } from '../../src/visualizer/calendar-visualizer.js';
+import { generateSong } from '../../src/music/music-generator.js';
 import { createFakeResizeObserver, installFakeAnimations, layOutCalendar } from '../helpers/fake-dom.js';
+import { makeCalendar } from '../helpers/calendar-data.js';
 
-const WEEKS = 4;
-const SONG = { stepCount: WEEKS, weeksPerSecond: 2 };
+// Week 0: Monday, Wednesday and Friday only. Week 1: nothing. Week 2: every day.
+// Week 3: starts on a Tuesday (padding before), with Tuesday and Saturday active.
+const LEVELS = [
+  [0, 2, 0, 4, 0, 1, 0],
+  [0, 0, 0, 0, 0, 0, 0],
+  [3, 3, 3, 3, 3, 3, 3],
+  [null, null, 1, 0, 0, 0, 2],
+];
+const CALENDAR = makeCalendar(LEVELS);
+const SONG = { ...generateSong(CALENDAR), weeksPerSecond: 2 };
 const WEEK_MS = 500;
 
+const stepOf = (week) => ({ step: week, notes: SONG.notes.filter((note) => note.week === week) });
 const playhead = () => document.querySelector('[data-contribution-music="playhead"]');
 const playheadLeft = () => Number(/translateX\(([-\d.]+)px\)/.exec(playhead().style.transform)[1]);
 
@@ -18,26 +29,23 @@ describe('createCalendarVisualizer', () => {
   let layout;
   let visualizer;
 
-  // Where the frame around week `week` starts: half a gap before the column.
   const frameLeft = (week) =>
     layout.firstLeft - layout.originX + week * layout.pitch - (layout.pitch - layout.cellSize) / 2;
-  const animatedCells = () => new Set(fake.inEffect().map(({ element }) => element));
+  const litCells = () => fake.inEffect().map(({ element }) => element);
+  const zeroDayCells = () =>
+    cells.flatMap((week, w) => week.filter((cell, d) => cell && LEVELS[w][d] === 0));
+  const create = (weeks = CALENDAR.weeks) =>
+    createCalendarVisualizer({ table, container, cells, weeks, song: SONG, ResizeObserverClass: resize.ResizeObserverClass });
 
   beforeEach(() => {
     document.body.innerHTML = '<div id="scroller"><table></table></div>';
     container = document.getElementById('scroller');
     table = container.querySelector('table');
-    cells = Array.from({ length: WEEKS }, () => Array.from({ length: 7 }, () => document.createElement('td')));
+    cells = LEVELS.map((week) => week.map((level) => (level === null ? null : document.createElement('td'))));
     layout = layOutCalendar(container, cells);
     fake = installFakeAnimations();
     resize = createFakeResizeObserver();
-    visualizer = createCalendarVisualizer({
-      table,
-      container,
-      cells,
-      song: SONG,
-      ResizeObserverClass: resize.ResizeObserverClass,
-    });
+    visualizer = create();
   });
 
   describe('when started', () => {
@@ -48,44 +56,85 @@ describe('createCalendarVisualizer', () => {
       expect(playhead().getAttribute('aria-hidden')).toBe('true');
       expect(playheadLeft()).toBeCloseTo(frameLeft(0));
       expect(parseFloat(playhead().style.width)).toBeCloseTo(layout.pitch);
-      expect(parseFloat(playhead().style.height)).toBeCloseTo(6 * layout.pitch + layout.cellSize + 4);
+    });
+
+    it('draws the frame only in the gaps around the column, never over a cell', () => {
+      const border = parseFloat(playhead().style.borderWidth);
+      const gap = layout.pitch - layout.cellSize;
+      const cellLeft = layout.firstLeft - layout.originX;
+      const cellTop = layout.top - layout.originY;
+      const frameLeftEdge = playheadLeft();
+      const frameTopEdge = parseFloat(playhead().style.top);
+      const frameWidth = parseFloat(playhead().style.width);
+      const frameHeight = parseFloat(playhead().style.height);
+
+      expect(border).toBeCloseTo(Math.min(gap / 2, 1.5));
+      // The frame's inner edges are at or outside the column's cells, on every side.
+      expect(frameLeftEdge + border).toBeLessThanOrEqual(cellLeft + 1e-9);
+      expect(frameLeftEdge + frameWidth - border).toBeGreaterThanOrEqual(cellLeft + layout.cellSize - 1e-9);
+      expect(frameTopEdge + border).toBeLessThanOrEqual(cellTop + 1e-9);
+      expect(frameTopEdge + frameHeight - border).toBeGreaterThanOrEqual(cellTop + 6 * layout.pitch + layout.cellSize - 1e-9);
+      // And its outer edges stay within the gaps, clear of the neighbouring columns.
+      expect(frameLeftEdge).toBeGreaterThanOrEqual(cellLeft - gap - 1e-9);
+      expect(frameLeftEdge + frameWidth).toBeLessThanOrEqual(cellLeft + layout.pitch + 1e-9);
+      expect(playhead().style.background).toBe('none');
+      expect(playhead().style.boxShadow).toBe('');
     });
 
     it('makes the scroll container its containing block', () => {
       expect(container.style.position).toBe('relative');
     });
 
-    it('jumps the frame between weeks, without a slide that would lag the music', () => {
-      expect(playhead().style.transition).toBe('');
+    it('lights only the days with contributions: Monday, Wednesday and Friday', () => {
+      visualizer.step(stepOf(0));
+
+      expect(litCells()).toEqual([cells[0][1], cells[0][3], cells[0][5]]);
     });
 
-    describe('when a week starts', () => {
-      beforeEach(() => {
-        visualizer.step({ step: 2, notes: [{ weekday: 1, strength: 1 }, { weekday: 5, strength: 0.4 }] });
-      });
+    it('leaves every day without contributions untouched, all song long', () => {
+      [0, 1, 2, 3].forEach((week) => visualizer.step(stepOf(week)));
 
-      it("moves the frame to the week's column", () => {
-        expect(playheadLeft()).toBeCloseTo(frameLeft(2));
-        expect(visualizer.week).toBe(2);
-      });
-
-      it('lights all seven of its cells together, and no others', () => {
-        expect(animatedCells()).toEqual(new Set(cells[2]));
-      });
-
-      it('lights them for the length of the week', () => {
-        fake.inEffect().forEach(({ options }) => expect(options.duration).toBe(WEEK_MS));
-      });
+      const touched = new Set(fake.animations.map(({ element }) => element));
+      zeroDayCells().forEach((cell) => expect(touched.has(cell)).toBe(false));
     });
 
-    it('stays on a week until the next one starts', () => {
-      visualizer.step({ step: 1, notes: [] });
-      const left = playheadLeft();
+    it('lights nothing in a week without contributions, but still moves to it', () => {
+      visualizer.step(stepOf(0));
+      visualizer.step(stepOf(1));
 
-      layout = layOutCalendar(container, cells);
-      expect(playheadLeft()).toBe(left);
-      visualizer.step({ step: 2, notes: [] });
+      expect(litCells()).toEqual([]);
+      expect(playheadLeft()).toBeCloseTo(frameLeft(1));
+      expect(visualizer.week).toBe(1);
+    });
+
+    it("puts the previous week back and lights only the new week's active days", () => {
+      visualizer.step(stepOf(0));
+      visualizer.step(stepOf(2));
+
+      expect(litCells()).toEqual(cells[2]);
       expect(playheadLeft()).toBeCloseTo(frameLeft(2));
+    });
+
+    it('lights only the real, active days of a partial week', () => {
+      visualizer.step(stepOf(3));
+
+      expect(litCells()).toEqual([cells[3][2], cells[3][6]]);
+    });
+
+    it('glows busier days more strongly', () => {
+      visualizer.step(stepOf(0));
+      const scaleOf = (cell) =>
+        Number(/scale\(([\d.]+)\)/.exec(fake.inEffect().find(({ element }) => element === cell).keyframes[0].transform)[1]);
+
+      // Wednesday is level 4, Monday 2, Friday 1.
+      expect(scaleOf(cells[0][3])).toBeGreaterThan(scaleOf(cells[0][1]));
+      expect(scaleOf(cells[0][1])).toBeGreaterThan(scaleOf(cells[0][5]));
+    });
+
+    it('glows for the length of the week', () => {
+      visualizer.step(stepOf(2));
+
+      fake.inEffect().forEach(({ options }) => expect(options.duration).toBe(WEEK_MS));
     });
 
     it('ignores a step for a week the calendar does not have', () => {
@@ -96,31 +145,35 @@ describe('createCalendarVisualizer', () => {
     });
 
     it('measures again when the calendar is resized mid-song, staying on the week', () => {
-      visualizer.step({ step: 2, notes: [] });
+      visualizer.step(stepOf(2));
       layout = layOutCalendar(container, cells, { cellSize: 8.2, gap: 2.6 });
       resize.instances[0].trigger();
 
       expect(playheadLeft()).toBeCloseTo(frameLeft(2));
       expect(parseFloat(playhead().style.width)).toBeCloseTo(layout.pitch);
+      expect(parseFloat(playhead().style.borderWidth)).toBeCloseTo(1.3);
     });
 
     it('watches both the container and the table for resizing', () => {
       expect([...resize.instances[0].targets]).toEqual([container, table]);
     });
 
-    it('pauses and resumes the cell effects, keeping the week', () => {
-      visualizer.step({ step: 1, notes: [{ weekday: 0, strength: 1 }] });
+    it('pauses and resumes the glows, keeping the week and its lit days', () => {
+      visualizer.step(stepOf(0));
       visualizer.pause();
+
       expect(fake.inEffect().every(({ playState }) => playState === 'paused')).toBe(true);
-      expect(visualizer.week).toBe(1);
+      expect(litCells()).toEqual([cells[0][1], cells[0][3], cells[0][5]]);
+      expect(visualizer.week).toBe(0);
+
       visualizer.resume();
       expect(fake.inEffect().every(({ playState }) => playState === 'running')).toBe(true);
-      expect(playheadLeft()).toBeCloseTo(frameLeft(1));
+      expect(litCells()).toEqual([cells[0][1], cells[0][3], cells[0][5]]);
     });
 
     describe('then stopped', () => {
       beforeEach(() => {
-        visualizer.step({ step: 0, notes: [{ weekday: 0, strength: 1 }] });
+        visualizer.step(stepOf(2));
         visualizer.stop();
       });
 
@@ -136,47 +189,38 @@ describe('createCalendarVisualizer', () => {
       });
 
       it('ignores steps that arrive afterwards', () => {
-        visualizer.step({ step: 1, notes: [{ weekday: 0, strength: 1 }] });
+        visualizer.step(stepOf(0));
 
         expect(fake.inEffect()).toHaveLength(0);
         expect(playhead()).toBeNull();
       });
     });
 
-    describe('then finished', () => {
-      beforeEach(() => {
-        visualizer.step({ step: 3, notes: [{ weekday: 6, strength: 1 }] });
-        visualizer.finish();
-      });
+    it('puts everything back when the song ends', () => {
+      visualizer.step(stepOf(3));
+      visualizer.finish();
 
-      it('removes the playhead, but lets the lit cells fade', () => {
-        expect(playhead()).toBeNull();
-        expect(fake.inEffect()).toHaveLength(1);
-        expect(fake.inEffect()[0].element).toBe(cells[3][6]);
-        expect(fake.inEffect()[0].options.delay).toBeGreaterThan(0);
-      });
-
-      it('cancels the fade when the song starts again', () => {
-        visualizer.start();
-
-        expect(fake.inEffect()).toHaveLength(0);
-      });
-
-      it('cancels the fade when destroyed', () => {
-        visualizer.destroy();
-
-        expect(fake.inEffect()).toHaveLength(0);
-      });
+      expect(playhead()).toBeNull();
+      expect(fake.inEffect()).toHaveLength(0);
     });
   });
 
-  it('lights only the real days of a partial week', () => {
-    cells[0] = [null, null, ...cells[0].slice(2)];
-    visualizer.start();
-    visualizer.step({ step: 0, notes: [{ weekday: 3, strength: 1 }] });
+  it('judges activity by exact counts when the calendar has them', () => {
+    const withCounts = makeCalendar(LEVELS, LEVELS.map((week) => week.map((level) => (level === null ? 0 : level * 3))));
 
-    expect(animatedCells()).toEqual(new Set(cells[0].filter(Boolean)));
-    expect(animatedCells().size).toBe(5);
+    visualizer = create(withCounts.weeks);
+    visualizer.start();
+    visualizer.step(stepOf(0));
+
+    expect(litCells()).toEqual([cells[0][1], cells[0][3], cells[0][5]]);
+  });
+
+  it('keeps only active days lit with reduced motion, and only brightens them', () => {
+    visualizer.start({ reducedMotion: true });
+    visualizer.step(stepOf(0));
+
+    expect(litCells()).toEqual([cells[0][1], cells[0][3], cells[0][5]]);
+    fake.inEffect().forEach(({ keyframes }) => keyframes.forEach((keyframe) => expect(keyframe).not.toHaveProperty('transform')));
   });
 
   it('leaves the position of an already positioned container alone', () => {
@@ -187,33 +231,37 @@ describe('createCalendarVisualizer', () => {
     expect(container.style.position).toBe('absolute');
   });
 
-  it('drops the glow from the frame with reduced motion, and only brightens cells', () => {
-    visualizer.start({ reducedMotion: true });
-    visualizer.step({ step: 1, notes: [{ weekday: 2, strength: 1 }] });
-
-    expect(playhead().style.boxShadow).toBe('none');
-    expect(playheadLeft()).toBeCloseTo(frameLeft(1));
-    fake.inEffect().forEach(({ keyframes }) => keyframes.forEach((keyframe) => expect(keyframe).not.toHaveProperty('transform')));
-  });
-
   it('keeps the playing week in view when the calendar scrolls', () => {
     Object.defineProperties(container, {
       scrollWidth: { value: 1000 },
       clientWidth: { value: 200 },
     });
     visualizer.start();
-    visualizer.step({ step: 3, notes: [] });
+    visualizer.step(stepOf(3));
 
     expect(container.scrollLeft).toBeCloseTo(frameLeft(3) + layout.pitch / 2 - 100);
   });
 
   it('works without ResizeObserver', () => {
-    const plain = createCalendarVisualizer({ table, container, cells, song: SONG, ResizeObserverClass: undefined });
+    const plain = createCalendarVisualizer({ table, container, cells, weeks: CALENDAR.weeks, song: SONG, ResizeObserverClass: undefined });
 
     plain.start();
-    plain.step({ step: 1, notes: [] });
+    plain.step(stepOf(1));
     plain.stop();
 
     expect(playhead()).toBeNull();
+  });
+});
+
+describe('isActiveDay', () => {
+  it.each([
+    [{ date: '2026-01-05', level: 2, count: null }, true],
+    [{ date: '2026-01-05', level: 0, count: null }, false],
+    [{ date: '2026-01-05', level: 1, count: 3 }, true],
+    [{ date: '2026-01-05', level: 0, count: 0 }, false],
+    [{ date: null, level: 0, count: null }, false],
+    [undefined, false],
+  ])('%j is active: %s', (day, active) => {
+    expect(isActiveDay(day)).toBe(active);
   });
 });

@@ -97,32 +97,38 @@ describe('mountCalendarPlayer', () => {
         expect(context().oscillators().length).toBeGreaterThan(0);
       });
 
-      // Which weeks have had any of their cells lit so far.
-      const litWeeks = () => {
-        const lit = new Set(animations.animations.map(({ element }) => element));
+      const activeCellsOf = (week) => cells[week].filter((cell, d) => cell && calendar.weeks[week][d].count > 0);
+      const zeroCells = () => cells.flatMap((week, w) => week.filter((cell, d) => cell && calendar.weeks[w][d].count === 0));
+      const everAnimated = () => new Set(animations.animations.map(({ element }) => element));
+      const litNow = () => new Set(animations.inEffect().map(({ element }) => element));
 
-        return cells.map((week) => week.filter(Boolean).filter((cell) => lit.has(cell)).length);
-      };
-
-      it('lights every cell of each week together, as its chord sounds', () => {
+      it("lights each week's days with contributions together, as its chord sounds, and only those", () => {
         const secondsPerWeek = 1 / player.song.weeksPerSecond;
 
         playFor(0.1 + 2.5 * secondsPerWeek);
-        const counts = litWeeks();
 
-        // Weeks 0–2 have started: all their real days are lit. Week 3 hasn't.
-        [0, 1, 2].forEach((week) => expect(counts[week]).toBe(cells[week].filter(Boolean).length));
-        expect(counts.slice(3).every((count) => count === 0)).toBe(true);
+        // Week 2 is playing: exactly its active days are lit.
+        expect(litNow()).toEqual(new Set(activeCellsOf(2)));
+        // Weeks 0–2 have played; nothing later has been touched.
+        [0, 1, 2].forEach((week) => activeCellsOf(week).forEach((cell) => expect(everAnimated().has(cell)).toBe(true)));
+        cells.slice(3).flat().forEach((cell) => expect(everAnimated().has(cell)).toBe(false));
+      });
+
+      it('never touches a day without contributions, all song long', () => {
+        playFor(player.song.durationSeconds + 0.3);
+
+        expect(zeroCells().length).toBeGreaterThan(0);
+        zeroCells().forEach((cell) => expect(everAnimated().has(cell)).toBe(false));
       });
 
       it('moves to the next week only when the audio does', () => {
         const secondsPerWeek = 1 / player.song.weeksPerSecond;
 
         playFor(0.1 + secondsPerWeek - 0.06);
-        expect(litWeeks()[1]).toBe(0);
+        expect(litNow()).toEqual(new Set(activeCellsOf(0)));
 
         playFor(0.1);
-        expect(litWeeks()[1]).toBe(cells[1].filter(Boolean).length);
+        expect(litNow()).toEqual(new Set(activeCellsOf(1)));
       });
 
       it('pauses everything together, and resumes', async () => {
@@ -133,11 +139,15 @@ describe('mountCalendarPlayer', () => {
         expect(player.state).toBe('paused');
         expect(context().state).toBe('suspended');
         expect(animations.inEffect().filter(({ playState }) => playState === 'running')).toHaveLength(0);
+        // The playing week's active days stay lit, frozen, while paused.
+        const pausedLit = litNow();
+        expect(pausedLit.size).toBeGreaterThan(0);
 
         button('toggle').click();
         await settle();
         expect(player.state).toBe('playing');
         expect(context().state).toBe('running');
+        expect(litNow()).toEqual(pausedLit);
       });
 
       it('stops and restores the calendar', async () => {
@@ -152,14 +162,11 @@ describe('mountCalendarPlayer', () => {
         expect(timers.intervalCount + timers.frameCount).toBe(0);
       });
 
-      it('plays to the end, then lets the calendar fade back', () => {
+      it('plays to the end, then puts the calendar back as it was', () => {
         playFor(player.song.durationSeconds + 0.3);
 
         expect(player.state).toBe('idle');
         expect(playhead()).toBeNull();
-        expect(animations.inEffect().length).toBeGreaterThan(0);
-        expect(animations.inEffect().every(({ options }) => options.delay > 0)).toBe(true);
-        animations.inEffect().forEach((fade) => fade.finish());
         expect(animations.inEffect()).toHaveLength(0);
       });
 
