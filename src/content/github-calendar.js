@@ -207,6 +207,24 @@ const readCounts = (table, cells) => {
 };
 
 /**
+ * The legend beside the calendar ("Less ■■■■■ More"), where the player goes, or null if it
+ * isn't where it is expected: the element that holds all five legend squares.
+ */
+export const findLegend = (table) => {
+  const root = table.closest(CONTAINER_SELECTOR);
+  const first = root?.querySelector('#contribution-graph-legend-level-0');
+  const legend = first?.parentElement;
+
+  return legend?.querySelector(`#contribution-graph-legend-level-${MAX_LEVEL}`) ? legend : null;
+};
+
+/** The section holding the calendar, its heading and its legend, or the table's grandparent. */
+export const findCalendarSection = (table) => table.closest(CONTAINER_SELECTOR) ?? table.parentElement?.parentElement ?? table;
+
+/** The element that scrolls the calendar sideways on narrow screens: the table's parent. */
+export const findScroller = (table) => table.parentElement;
+
+/**
  * Reads a contribution calendar table.
  *
  * On success, `calendar.weeks[week][weekday]` is `{ date, level, count }`: `date` is "YYYY-MM-DD",
