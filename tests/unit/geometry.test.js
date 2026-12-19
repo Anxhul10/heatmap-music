@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { columnEdge, measureColumns } from '../../src/visualizer/geometry.js';
+import { columnEdge, edgeAtPosition, measureColumns } from '../../src/visualizer/geometry.js';
 import { layOutCalendar } from '../helpers/fake-dom.js';
 
 const makeCells = (weeks, padding = () => false) =>
@@ -91,6 +91,28 @@ describe('columnEdge', () => {
 
   it('stays on the first week before the song starts', () => {
     expect(columnEdge(layout, -1)).toEqual(columnEdge(layout, 0));
+  });
+});
+
+describe('edgeAtPosition', () => {
+  const layout = { lefts: [0, 13.55, 27.1], step: 13.55, cellWidth: 10.4 };
+  const edge = (week) => columnEdge(layout, week).x;
+
+  it("is at a week's edge when the week starts", () => {
+    expect(edgeAtPosition(layout, 0).x).toBeCloseTo(edge(0));
+    expect(edgeAtPosition(layout, 2).x).toBeCloseTo(edge(2));
+  });
+
+  it('moves in proportion between one edge and the next', () => {
+    expect(edgeAtPosition(layout, 1.25).x).toBeCloseTo(edge(1) + 0.25 * 13.55);
+  });
+
+  it('ends at the edge after the last week', () => {
+    expect(edgeAtPosition(layout, 3).x).toBeCloseTo(edge(3));
+  });
+
+  it('stays at the first edge before the song starts', () => {
+    expect(edgeAtPosition(layout, -0.5).x).toBeCloseTo(edge(0));
   });
 });
 

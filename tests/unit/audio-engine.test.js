@@ -164,8 +164,9 @@ describe('createAudioEngine', () => {
     const [master, output] = context.nodes.filter(({ kind }) => kind === 'gain');
     const compressor = context.nodes.find(({ kind }) => kind === 'compressor');
 
-    expect(OUTPUT_GAIN_DB).toBeGreaterThanOrEqual(2);
-    expect(OUTPUT_GAIN_DB).toBeLessThanOrEqual(3);
+    // A modest lift: enough to hear, small enough to keep headroom.
+    expect(OUTPUT_GAIN_DB).toBeGreaterThan(2.5);
+    expect(OUTPUT_GAIN_DB).toBeLessThanOrEqual(4.5);
     expect(output.gain.value).toBeCloseTo(10 ** (OUTPUT_GAIN_DB / 20));
     expect([...master.outputs]).toEqual([compressor]);
     expect([...compressor.outputs]).toEqual([output]);
