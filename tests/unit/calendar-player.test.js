@@ -97,16 +97,32 @@ describe('mountCalendarPlayer', () => {
         expect(context().oscillators().length).toBeGreaterThan(0);
       });
 
-      it("lights each active day's own cell as its note plays", () => {
-        playFor(1.5);
+      // Which weeks have had any of their cells lit so far.
+      const litWeeks = () => {
         const lit = new Set(animations.animations.map(({ element }) => element));
-        const expected = player.song.notes
-          .filter(({ week, slot }) => week !== null && slot / player.song.daysPerSecond <= 1.5 - 0.1)
-          .map(({ week, weekday }) => cells[week][weekday]);
 
-        expect(lit.size).toBeGreaterThan(0);
-        expected.forEach((cell) => expect(lit.has(cell)).toBe(true));
-        [...lit].forEach((cell) => expect(Number(cell.dataset.level)).toBeGreaterThan(0));
+        return cells.map((week) => week.filter(Boolean).filter((cell) => lit.has(cell)).length);
+      };
+
+      it('lights every cell of each week together, as its chord sounds', () => {
+        const secondsPerWeek = 1 / player.song.weeksPerSecond;
+
+        playFor(0.1 + 2.5 * secondsPerWeek);
+        const counts = litWeeks();
+
+        // Weeks 0–2 have started: all their real days are lit. Week 3 hasn't.
+        [0, 1, 2].forEach((week) => expect(counts[week]).toBe(cells[week].filter(Boolean).length));
+        expect(counts.slice(3).every((count) => count === 0)).toBe(true);
+      });
+
+      it('moves to the next week only when the audio does', () => {
+        const secondsPerWeek = 1 / player.song.weeksPerSecond;
+
+        playFor(0.1 + secondsPerWeek - 0.06);
+        expect(litWeeks()[1]).toBe(0);
+
+        playFor(0.1);
+        expect(litWeeks()[1]).toBe(cells[1].filter(Boolean).length);
       });
 
       it('pauses everything together, and resumes', async () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { measureColumns, xAtSlot, xAtWeek } from '../../src/visualizer/geometry.js';
+import { columnBox, measureColumns } from '../../src/visualizer/geometry.js';
 import { layOutCalendar } from '../helpers/fake-dom.js';
 
 const makeCells = (weeks, padding = () => false) =>
@@ -29,6 +29,7 @@ describe('measureColumns', () => {
     expect(layout.lefts[0]).toBeCloseTo(firstLeft - originX, 9);
     expect(layout.lefts[52]).toBeCloseTo(firstLeft - originX + 52 * pitch, 9);
     expect(layout.step).toBeCloseTo(pitch, 9);
+    expect(layout.cellWidth).toBeCloseTo(10.4, 9);
   });
 
   it('spans from the top of the first row to the bottom of the last', () => {
@@ -71,30 +72,61 @@ describe('measureColumns', () => {
   });
 });
 
-describe('xAtSlot', () => {
-  const layout = { lefts: [0, 13.55, 27.1], step: 13.55 };
+describe('columnBox', () => {
+  // Cells 10.4 wide, 3.15 apart.
+  const layout = { lefts: [0, 13.55, 27.1], step: 13.55, cellWidth: 10.4 };
 
-  it('crosses each column while its week plays', () => {
-    expect(xAtSlot(layout, 0)).toBe(0);
-    expect(xAtSlot(layout, 3.5)).toBeCloseTo(13.55 / 2);
-    expect(xAtSlot(layout, 7)).toBeCloseTo(13.55);
+  it("frames a week's column with half the gap on either side", () => {
+    const box = columnBox(layout, 1);
+
+    expect(box.left).toBeCloseTo(13.55 - 3.15 / 2);
+    expect(box.width).toBeCloseTo(13.55);
   });
 
-  it('reaches the end of the last column as the song ends', () => {
-    expect(xAtSlot(layout, 21)).toBeCloseTo(27.1 + 13.55);
+  it('frames neighbouring weeks edge to edge, without overlapping', () => {
+    const first = columnBox(layout, 0);
+    const second = columnBox(layout, 1);
+
+    expect(first.left + first.width).toBeCloseTo(second.left);
   });
 
-  it('stays at the start before the song does', () => {
-    expect(xAtSlot(layout, -3)).toBe(0);
+  it('keeps stepping past the last week', () => {
+    expect(columnBox(layout, 3).left).toBeCloseTo(27.1 + 13.55 - 3.15 / 2);
+  });
+
+  it('stays on the first week before the song starts', () => {
+    expect(columnBox(layout, -1)).toEqual(columnBox(layout, 0));
   });
 });
 
-describe('xAtWeek', () => {
-  it('stays on the week column, without sweeping', () => {
-    const layout = { lefts: [0, 13.55, 27.1], step: 13.55 };
+describe('measureColumns, mid-glow', () => {
+  it('ignores the scaling of glowing cells', () => {
+    const box = document.createElement('div');
+    const cells = Array.from({ length: 3 }, () => Array.from({ length: 7 }, () => document.createElement('td')));
+    const { originX, originY, firstLeft, pitch, cellSize, top } = layOutCalendar(box, cells);
+    const unscaled = measureColumns(box, cells);
 
-    expect(xAtWeek(layout, 3.5)).toBe(0);
-    expect(xAtWeek(layout, 13.9)).toBe(13.55);
-    expect(xAtWeek(layout, 99)).toBe(27.1);
+    // Every Sunday glows at 1.25×, about its centre.
+    cells.forEach((week) => {
+      const rect = week[0].getBoundingClientRect();
+      const grow = (cellSize * 0.25) / 2;
+      week[0].getBoundingClientRect = () => ({
+        ...rect,
+        left: rect.left - grow,
+        top: rect.top - grow,
+        right: rect.right + grow,
+        bottom: rect.bottom + grow,
+        width: rect.width + 2 * grow,
+        height: rect.height + 2 * grow,
+      });
+    });
+
+    const measured = measureColumns(box, cells);
+
+    expect(measured.lefts[0]).toBeCloseTo(firstLeft - originX);
+    expect(measured.lefts.map((left, i) => left - unscaled.lefts[i]).every((d) => Math.abs(d) < 1e-9)).toBe(true);
+    expect(measured.cellWidth).toBeCloseTo(cellSize);
+    expect(measured.step).toBeCloseTo(pitch);
+    expect(measured.top).toBeCloseTo(top - originY);
   });
 });

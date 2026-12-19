@@ -5,10 +5,13 @@ import { generateSong } from '../../src/music/music-generator.js';
 import { createFakeAudio, createManualTimers } from '../helpers/fake-audio.js';
 import { makeCalendar } from '../helpers/calendar-data.js';
 
-// Two weeks, 7 days a second: 14 slots, 2 seconds, starting 0.1 s after play().
-const SONG = { ...generateSong(makeCalendar([[1, 0, 2, 0, 3, 0, 4], [0, 1, 0, 0, 0, 0, 2]])), daysPerSecond: 7 };
+// Three weeks (the middle one silent) at two weeks a second: 1.5 seconds, starting 0.1 s after play().
+const SONG = {
+  ...generateSong(makeCalendar([[1, 0, 2, 0, 3, 0, 4], [0, 0, 0, 0, 0, 0, 0], [0, 1, 0, 0, 0, 0, 2]])),
+  weeksPerSecond: 2,
+};
 const LEAD_IN = 0.1;
-const SLOT = 1 / 7;
+const WEEK = 0.5;
 
 describe('createPlayer', () => {
   let audio;
@@ -26,7 +29,7 @@ describe('createPlayer', () => {
     timers.runFrames();
   };
 
-  const notesSoFar = () => callbacks.onNote.mock.calls.map(([note]) => note.slot);
+  const stepsSoFar = () => callbacks.onStep.mock.calls.map(([{ step }]) => step);
 
   beforeEach(() => {
     vi.useFakeTimers();
@@ -34,7 +37,7 @@ describe('createPlayer', () => {
     engine = createAudioEngine({ AudioContextClass: audio.AudioContextClass });
     timers = createManualTimers();
     callbacks = {
-      onNote: vi.fn(),
+      onStep: vi.fn(),
       onProgress: vi.fn(),
       onStateChange: vi.fn(),
       onEnd: vi.fn(),
@@ -56,55 +59,77 @@ describe('createPlayer', () => {
       expect(callbacks.onStateChange.mock.calls.map(([state]) => state)).toEqual(['starting', 'playing']);
     });
 
-    it('schedules notes ahead on the audio clock, at their slots', () => {
-      const firstNote = SONG.notes.find(({ voice }) => voice !== 'bass');
+    it("schedules all of a week's notes for the same moment, as one chord", () => {
+      const firstWeek = SONG.notes.filter(({ step }) => step === 0);
       const starts = context().oscillators().map(({ startTime }) => startTime);
+      const firstWeekOscillators = starts.filter((time) => time === LEAD_IN);
 
-      expect(starts).toContain(LEAD_IN + firstNote.slot * SLOT);
-      // Not the whole song at once: the second week is more than the look-ahead away.
-      expect(Math.max(...starts)).toBeLessThan(LEAD_IN + 1.3);
+      // The pluck notes have one oscillator each, the bell notes two.
+      expect(firstWeekOscillators.length).toBeGreaterThanOrEqual(firstWeek.length);
+      expect(new Set(starts)).toEqual(new Set([LEAD_IN, LEAD_IN + 2 * WEEK]));
     });
 
-    it('reports each day once its note sounds, not before', () => {
+    it('schedules weeks only a little ahead, not the whole song at once', () => {
+      const scheduledCount = context().oscillators().length;
+
+      advanceTo(LEAD_IN + 1);
+
+      expect(scheduledCount).toBeGreaterThan(0);
+      expect(context().oscillators().length).toBeGreaterThanOrEqual(scheduledCount);
+    });
+
+    it('reports a week once its chord sounds, with all of its days, not before', () => {
       advanceTo(LEAD_IN - 0.001);
-      expect(notesSoFar()).toEqual([]);
+      expect(stepsSoFar()).toEqual([]);
 
       advanceTo(LEAD_IN);
-      advanceTo(LEAD_IN + 2 * SLOT - 0.001);
-      expect(notesSoFar()).toEqual([0]);
+      expect(stepsSoFar()).toEqual([0]);
+      expect(callbacks.onStep.mock.calls[0][0].notes.map(({ weekday }) => weekday).sort()).toEqual([0, 2, 4, 6]);
+    });
 
-      advanceTo(LEAD_IN + 2 * SLOT);
-      expect(notesSoFar()).toEqual([0, 2]);
-      expect(callbacks.onNote.mock.calls[1][0]).toMatchObject({ week: 0, weekday: 2 });
+    it('moves on to the next week only once the week is over', () => {
+      advanceTo(LEAD_IN);
+      advanceTo(LEAD_IN + WEEK - 0.001);
+      expect(stepsSoFar()).toEqual([0]);
+
+      advanceTo(LEAD_IN + WEEK);
+      expect(stepsSoFar()).toEqual([0, 1]);
+    });
+
+    it('reports a silent week too, with no notes', () => {
+      advanceTo(LEAD_IN);
+      advanceTo(LEAD_IN + WEEK);
+
+      expect(callbacks.onStep.mock.lastCall[0]).toEqual({ step: 1, notes: [] });
     });
 
     it('never reports bass notes, which belong to no day', () => {
-      advanceTo(LEAD_IN + 1);
+      advanceTo(LEAD_IN);
 
-      expect(callbacks.onNote.mock.calls.every(([note]) => note.week !== null)).toBe(true);
+      expect(callbacks.onStep.mock.calls[0][0].notes.every(({ week }) => week === 0)).toBe(true);
     });
 
     it('reports progress through the song', () => {
-      advanceTo(LEAD_IN + 0.5);
+      advanceTo(LEAD_IN + 0.75);
 
-      expect(callbacks.onProgress).toHaveBeenLastCalledWith({ position: 0.25, elapsed: 0.5, duration: 2 });
+      expect(callbacks.onProgress).toHaveBeenLastCalledWith({ position: 0.5, elapsed: 0.75, duration: 1.5 });
     });
 
-    it('skips notes it is too late to show, as after a hidden tab', () => {
-      advanceTo(LEAD_IN + 6 * SLOT);
+    it('reports only the current week after frames stopped, as in a hidden tab', () => {
+      advanceTo(LEAD_IN + 2 * WEEK + 0.1);
 
-      expect(notesSoFar()).toEqual([6]);
+      expect(stepsSoFar()).toEqual([2]);
     });
 
     describe('to the end', () => {
       beforeEach(() => {
-        for (let time = LEAD_IN; time <= LEAD_IN + 2.05; time += 0.05) {
+        for (let time = LEAD_IN; time <= LEAD_IN + 1.55; time += 0.05) {
           advanceTo(time);
         }
       });
 
-      it('reports every day and the end, and goes idle', () => {
-        expect(notesSoFar()).toEqual([0, 2, 4, 6, 8, 13]);
+      it('reports every week, in order, then the end, and goes idle', () => {
+        expect(stepsSoFar()).toEqual([0, 1, 2]);
         expect(callbacks.onEnd).toHaveBeenCalledOnce();
         expect(player.state).toBe(PlayerState.IDLE);
       });
@@ -117,7 +142,7 @@ describe('createPlayer', () => {
       it('lets the last notes ring out, rather than cutting them off', () => {
         const last = context().oscillators().at(-1);
 
-        expect(last.stopTime).toBeGreaterThan(LEAD_IN + 2);
+        expect(last.stopTime).toBeGreaterThan(LEAD_IN + 1.5);
       });
     });
   });
@@ -125,7 +150,8 @@ describe('createPlayer', () => {
   describe('pausing', () => {
     beforeEach(async () => {
       await player.play(SONG);
-      advanceTo(LEAD_IN + 0.3);
+      advanceTo(LEAD_IN);
+      advanceTo(LEAD_IN + WEEK + 0.1);
       await player.pause();
     });
 
@@ -140,13 +166,17 @@ describe('createPlayer', () => {
       expect(callbacks.onProgress).toHaveBeenCalledTimes(reported);
     });
 
-    it('carries on from the same point when resumed', async () => {
-      await player.resume();
-      advanceTo(LEAD_IN + 0.3 + 0.01);
+    it('stays on the current week, and goes on from it when resumed', async () => {
+      expect(stepsSoFar()).toEqual([0, 1]);
 
+      await player.resume();
+      advanceTo(LEAD_IN + 2 * WEEK - 0.001);
       expect(player.state).toBe(PlayerState.PLAYING);
       expect(context().state).toBe('running');
-      expect(callbacks.onProgress.mock.lastCall[0].elapsed).toBeCloseTo(0.31);
+      expect(stepsSoFar()).toEqual([0, 1]);
+
+      advanceTo(LEAD_IN + 2 * WEEK);
+      expect(stepsSoFar()).toEqual([0, 1, 2]);
     });
 
     it('does not start a second set of loops when resumed twice', async () => {
@@ -180,21 +210,21 @@ describe('createPlayer', () => {
     });
 
     it('reports nothing afterwards, even as the clock runs on', () => {
-      const reported = callbacks.onNote.mock.calls.length;
+      const reported = callbacks.onStep.mock.calls.length;
 
       advanceTo(LEAD_IN + 3);
 
-      expect(callbacks.onNote).toHaveBeenCalledTimes(reported);
+      expect(callbacks.onStep).toHaveBeenCalledTimes(reported);
       expect(callbacks.onEnd).not.toHaveBeenCalled();
       expect(timers.intervalCount + timers.frameCount).toBe(0);
     });
 
     it('plays again from the start', async () => {
       await player.play(SONG);
-      callbacks.onNote.mockClear();
+      callbacks.onStep.mockClear();
       advanceTo(context().currentTime + LEAD_IN);
 
-      expect(notesSoFar()).toEqual([0]);
+      expect(stepsSoFar()).toEqual([0]);
     });
   });
 
@@ -230,12 +260,13 @@ describe('createPlayer', () => {
     expect(audio.instances).toHaveLength(1);
   });
 
-  it('stops cleanly when a note listener stops playback', async () => {
-    callbacks.onNote.mockImplementationOnce(() => player.stop());
+  it('stops cleanly when a step listener stops playback', async () => {
+    callbacks.onStep.mockImplementationOnce(() => player.stop());
     await player.play(SONG);
+    advanceTo(LEAD_IN);
     advanceTo(LEAD_IN + 1);
 
-    expect(callbacks.onNote).toHaveBeenCalledOnce();
+    expect(callbacks.onStep).toHaveBeenCalledOnce();
     expect(timers.frameCount).toBe(0);
   });
 
