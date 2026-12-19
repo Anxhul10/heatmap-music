@@ -81,3 +81,17 @@ export const columnEdge = ({ lefts, step, cellWidth }, week) => {
 
   return { x: left - gap / 2, gap };
 };
+
+/**
+ * Where the playhead is at `position`, a fractional week (2.25 = a quarter of the way through week
+ * 2): between week `floor(position)`'s left edge and the next week's, in proportion. It reaches
+ * each week's edge just as that week starts, and the end of the last week as the song ends.
+ */
+export const edgeAtPosition = (layout, position) => {
+  const week = Math.floor(Math.max(position, 0));
+  const fraction = Math.max(position, 0) - week;
+  const from = columnEdge(layout, week).x;
+  const to = columnEdge(layout, week + 1).x;
+
+  return { x: from + (to - from) * fraction };
+};

@@ -1,11 +1,13 @@
-// The one element added over the calendar: a thin purple bar at the left edge of the week being
-// played. It jumps to the next week's left edge the moment that week's chord starts. It doesn't
-// slide: a slide would leave it behind the week that is already sounding.
+// The one element added over the calendar: a thin purple bar that marks how far the song has got.
+// It travels smoothly across each week, from that week's left edge to the next, as the calendar
+// visualizer moves it from the audio clock on every frame. With reduced motion it jumps from edge
+// to edge instead. It has no CSS transition: every position comes from the audio clock, so nothing
+// can lag behind or drift from the music.
 //
-// The bar sits in the gap before the week's column, narrower than the gap, so it never covers a
-// cell. It has no glow: a halo would tint the neighbouring cells, including days without
-// contributions, which must keep their exact GitHub look. It ignores the pointer, so the cells
-// stay clickable.
+// At each week's edge it sits in the gap before the column, narrower than the gap. Between edges
+// it crosses the playing week's column, covering a strip the bar's width at any moment, and it
+// ignores the pointer, so the cells under it stay clickable. It has no glow: a halo would tint the
+// neighbouring cells, including days without contributions.
 //
 // It lives in the calendar's scroll container, so it scrolls with the cells, and is styled through
 // the CSSOM, which the page's Content Security Policy doesn't restrict.
@@ -58,7 +60,7 @@ export const createPlayhead = ({ container }) => {
       width = Math.min(Math.max(step - cellWidth - CLEARANCE, MIN_WIDTH), MAX_WIDTH);
       Object.assign(element.style, { top: `${top}px`, height: `${height}px`, width: `${width}px` });
     },
-    /** Centres the bar on `x`, the middle of the gap before a week, and keeps it in view. */
+    /** Centres the bar on `x` (a week's edge, or between two), and keeps it in view. */
     moveTo: ({ x }) => {
       element.style.transform = `translateX(${x - width / 2}px)`;
 
