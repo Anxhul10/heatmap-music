@@ -9,6 +9,8 @@ export default {
     'package-lock.json',
     'vitest.config.js',
     'web-ext-config.mjs',
+    'web-ext-artifacts',
     'README.md',
+    'LICENSE',
   ],
 };
