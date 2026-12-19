@@ -1,0 +1,161 @@
+/* The player's controls, inside their shadow root. Colours come from GitHub's Primer variables,
+   which inherit through the shadow boundary, with fallbacks for when they're missing. */
+
+:host {
+  display: inline-flex;
+  align-items: center;
+  margin-inline-end: 12px;
+  vertical-align: middle;
+  color: var(--fgColor-muted, #59636e);
+  font: inherit;
+  line-height: 1;
+}
+
+.player {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding-inline-end: 12px;
+  border-inline-end: 1px solid var(--borderColor-default, #d1d9e0);
+}
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.button svg {
+  width: 14px;
+  height: 14px;
+  fill: currentColor;
+}
+
+.button:hover:not(:disabled) {
+  background: var(--control-transparent-bgColor-hover, rgba(208, 215, 222, 0.32));
+  color: var(--fgColor-default, #1f2328);
+}
+
+.button:focus-visible,
+input:focus-visible {
+  outline: 2px solid var(--focus-outlineColor, #0969da);
+  outline-offset: -2px;
+}
+
+.button:disabled {
+  color: var(--fgColor-disabled, #818b98);
+  cursor: default;
+  opacity: 0.6;
+}
+
+.toggle[aria-pressed='true'] {
+  color: var(--fgColor-accent, #0969da);
+}
+
+.time {
+  min-width: 6.5em;
+  margin-inline: 4px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.volume {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.volume svg {
+  width: 14px;
+  height: 14px;
+  fill: currentColor;
+  flex-shrink: 0;
+}
+
+input[type='range'] {
+  width: 56px;
+  height: 16px;
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+  appearance: none;
+}
+
+/* A slim track and a small thumb, in proportion with the legend's 10px squares. */
+input[type='range']::-moz-range-track {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--borderColor-default, #d1d9e0);
+}
+
+input[type='range']::-moz-range-progress {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--fgColor-accent, #0969da);
+}
+
+input[type='range']::-moz-range-thumb {
+  width: 10px;
+  height: 10px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--fgColor-default, #1f2328);
+}
+
+input[type='range']::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--borderColor-default, #d1d9e0);
+}
+
+input[type='range']::-webkit-slider-thumb {
+  width: 10px;
+  height: 10px;
+  margin-top: -3px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--fgColor-default, #1f2328);
+  appearance: none;
+}
+
+.message:not(:empty) {
+  margin-inline-start: 8px;
+  color: var(--fgColor-attention, #9a6700);
+  white-space: nowrap;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* Narrow screens: the volume slider goes, play and stop stay. */
+@media (max-width: 543px) {
+  .volume {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .button {
+    transition: background-color 80ms ease-out, color 80ms ease-out;
+  }
+}
+
+@media (forced-colors: active) {
+  .button:disabled {
+    color: GrayText;
+  }
+}
