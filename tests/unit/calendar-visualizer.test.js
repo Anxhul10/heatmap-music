@@ -98,8 +98,9 @@ describe('createCalendarVisualizer', () => {
       zeroDayCells().forEach((cell) => expect(touched.has(cell)).toBe(false));
     });
 
-    it('lights nothing in a week without contributions, but still moves to it', () => {
+    it('lights nothing in a week without contributions, while the playhead still travels through it', () => {
       visualizer.step(stepOf(0));
+      visualizer.progress({ position: 1 / 4 });
       visualizer.step(stepOf(1));
 
       expect(litCells()).toEqual([]);
@@ -109,6 +110,7 @@ describe('createCalendarVisualizer', () => {
 
     it("puts the previous week back and lights only the new week's active days", () => {
       visualizer.step(stepOf(0));
+      visualizer.progress({ position: 2 / 4 });
       visualizer.step(stepOf(2));
 
       expect(litCells()).toEqual(cells[2]);
@@ -144,14 +146,98 @@ describe('createCalendarVisualizer', () => {
       expect(visualizer.week).toBe(0);
     });
 
-    it('measures again when the calendar is resized mid-song, staying on the week', () => {
+    it('measures again when the calendar is resized mid-song, keeping its place in the week', () => {
       visualizer.step(stepOf(2));
+      visualizer.progress({ position: 2.5 / 4 });
       layout = layOutCalendar(container, cells, { cellSize: 8.2, gap: 2.6 });
       resize.instances[0].trigger();
 
-      expect(barCentre()).toBeCloseTo(edgeX(2));
+      expect(barCentre()).toBeCloseTo((edgeX(2) + edgeX(3)) / 2);
       // A 2.6px gap leaves room for a 1.6px bar, with clear space on either side.
       expect(barWidth()).toBeCloseTo(1.6);
+    });
+
+    describe('as the song plays', () => {
+      // Positions are reported as 0–1 through the 4-week song.
+      const at = (weeks) => visualizer.progress({ position: weeks / 4 });
+
+      it("travels smoothly from a week's left edge toward the next week's", () => {
+        at(0.5);
+        expect(barCentre()).toBeCloseTo((edgeX(0) + edgeX(1)) / 2);
+
+        at(1.25);
+        expect(barCentre()).toBeCloseTo(edgeX(1) + (edgeX(2) - edgeX(1)) / 4);
+      });
+
+      it("arrives at each week's left edge just as that week starts", () => {
+        [1, 2, 3].forEach((week) => {
+          at(week - 0.001);
+          expect(barCentre()).toBeLessThan(edgeX(week));
+          at(week);
+          expect(barCentre()).toBeCloseTo(edgeX(week));
+        });
+      });
+
+      it('moves forward a little on every report, never jumping a whole week', () => {
+        const positions = [];
+
+        for (let frame = 0; frame <= 240; frame += 1) {
+          at((frame / 240) * 4);
+          positions.push(barCentre());
+        }
+
+        positions.slice(1).forEach((x, index) => {
+          expect(x).toBeGreaterThanOrEqual(positions[index]);
+          expect(x - positions[index]).toBeLessThan(layout.pitch / 10);
+        });
+      });
+
+      it('reaches the end of the last week as the song ends', () => {
+        at(4);
+
+        expect(barCentre()).toBeCloseTo(edgeX(4));
+      });
+
+      it('is moved only by progress, so lighting a week does not move it', () => {
+        at(1.5);
+        const x = barCentre();
+
+        visualizer.step(stepOf(2));
+        expect(barCentre()).toBe(x);
+      });
+
+      it('holds still while paused, and carries on from the same place', () => {
+        at(1.4);
+        const pausedAt = barCentre();
+
+        visualizer.pause();
+        // No progress is reported while paused.
+        expect(barCentre()).toBe(pausedAt);
+        visualizer.resume();
+        at(1.45);
+        expect(barCentre()).toBeGreaterThan(pausedAt);
+        expect(barCentre() - pausedAt).toBeCloseTo(0.05 * layout.pitch);
+      });
+
+      it('starts again from the first week when restarted', () => {
+        at(2.7);
+        visualizer.start();
+
+        expect(barCentre()).toBeCloseTo(edgeX(0));
+      });
+
+      it('has no CSS transition, so it never lags behind the audio', () => {
+        at(1.5);
+
+        expect(playhead().style.transition).toBe('');
+      });
+
+      it('stays spanning the seven rows as it travels', () => {
+        at(2.3);
+
+        expect(parseFloat(playhead().style.top)).toBeCloseTo(layout.top - layout.originY);
+        expect(parseFloat(playhead().style.height)).toBeCloseTo(6 * layout.pitch + layout.cellSize);
+      });
     });
 
     it('watches both the container and the table for resizing', () => {
@@ -223,6 +309,29 @@ describe('createCalendarVisualizer', () => {
     fake.inEffect().forEach(({ keyframes }) => keyframes.forEach((keyframe) => expect(keyframe).not.toHaveProperty('transform')));
   });
 
+  describe('with reduced motion', () => {
+    beforeEach(() => visualizer.start({ reducedMotion: true }));
+
+    it("jumps from week to week's left edge as each week starts, without travelling", () => {
+      visualizer.progress({ position: 0.5 / 4 });
+      expect(barCentre()).toBeCloseTo(edgeX(0));
+
+      visualizer.step(stepOf(1));
+      expect(barCentre()).toBeCloseTo(edgeX(1));
+
+      visualizer.progress({ position: 1.9 / 4 });
+      expect(barCentre()).toBeCloseTo(edgeX(1));
+    });
+
+    it('stays on its week across a resize', () => {
+      visualizer.step(stepOf(2));
+      layout = layOutCalendar(container, cells, { cellSize: 8.2, gap: 2.6 });
+      resize.instances[0].trigger();
+
+      expect(barCentre()).toBeCloseTo(edgeX(2));
+    });
+  });
+
   it('leaves the position of an already positioned container alone', () => {
     container.style.position = 'absolute';
     visualizer.start();
@@ -237,7 +346,7 @@ describe('createCalendarVisualizer', () => {
       clientWidth: { value: 200 },
     });
     visualizer.start();
-    visualizer.step(stepOf(3));
+    visualizer.progress({ position: 3 / 4 });
 
     expect(container.scrollLeft).toBeCloseTo(edgeX(3) - 100);
   });

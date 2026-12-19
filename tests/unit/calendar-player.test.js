@@ -131,6 +131,25 @@ describe('mountCalendarPlayer', () => {
         expect(litNow()).toEqual(new Set(activeCellsOf(1)));
       });
 
+      it('moves the playhead continuously with the audio clock, within each week', async () => {
+        const x = () => Number(/translateX\(([-\d.]+)px\)/.exec(playhead().style.transform)[1]);
+        const secondsPerWeek = 1 / player.song.weeksPerSecond;
+
+        playFor(0.1 + 0.25 * secondsPerWeek);
+        const quarterWay = x();
+        playFor(0.25 * secondsPerWeek);
+        const halfWay = x();
+
+        expect(halfWay).toBeGreaterThan(quarterWay);
+
+        // Frozen while paused, with the audio clock.
+        button('toggle').click();
+        await settle();
+        const pausedAt = x();
+        timers.runFrames();
+        expect(x()).toBe(pausedAt);
+      });
+
       it('pauses everything together, and resumes', async () => {
         playFor(0.5);
         button('toggle').click();
