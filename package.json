@@ -1,0 +1,19 @@
+{
+  "name": "github-contribution-music",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Firefox extension that plays a GitHub contribution calendar as music.",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "lint:ext": "web-ext lint",
+    "start": "web-ext run --target firefox-desktop --start-url https://github.com/torvalds",
+    "check:live": "node scripts/check-live.mjs"
+  },
+  "devDependencies": {
+    "jsdom": "^31.3.0",
+    "vitest": "^5.1.2"
+  }
+}
