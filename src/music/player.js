@@ -1,8 +1,11 @@
 // Plays a generated song on an audio engine, and reports what is sounding as it sounds, so
 // visuals can follow. It knows nothing about the page.
 //
-// Timing follows the audio clock, never timers: notes are scheduled a little ahead on the clock,
-// and a frame loop reports each note once the clock reaches it. Pausing suspends the audio
+// A song is a sequence of steps, one per calendar week. All of a step's notes are scheduled for
+// the same moment and sound together; the next step starts when the step's time is up.
+//
+// Timing follows the audio clock, never timers: steps are scheduled a little ahead on the clock,
+// and a frame loop reports each step once the clock reaches it. Pausing suspends the audio
 // context, which freezes that clock, so the music and anything following it pause together.
 //
 // Every playback has a token. Stopping or starting again replaces it, and every asynchronous
@@ -19,9 +22,6 @@ const LEAD_IN_SECONDS = 0.1;
 // Generous, so throttled timers in a background tab still keep ahead of the music.
 const SCHEDULE_AHEAD_SECONDS = 1.2;
 const SCHEDULE_INTERVAL_MS = 100;
-// Notes reported later than this (the tab was hidden, so frames stopped) are skipped rather than
-// all lighting up at once when it comes back.
-const STALE_NOTE_SECONDS = 0.25;
 
 const defaultTimers = () => ({
   setInterval: globalThis.setInterval.bind(globalThis),
@@ -35,7 +35,7 @@ const noop = () => {};
 /**
  * @param {{
  *   engine: ReturnType<import('./audio-engine.js').createAudioEngine>,
- *   onNote?: (note) => void,          // a calendar day's note is sounding now
+ *   onStep?: ({ step, notes }) => void, // a week starts sounding now; `notes` are its days' notes
  *   onProgress?: ({ position, elapsed, duration }) => void,   // every frame while playing
  *   onStateChange?: (state) => void,
  *   onEnd?: () => void,               // the song played to the end
@@ -45,7 +45,7 @@ const noop = () => {};
  */
 export const createPlayer = ({
   engine,
-  onNote = noop,
+  onStep = noop,
   onProgress = noop,
   onStateChange = noop,
   onEnd = noop,
@@ -77,29 +77,28 @@ export const createPlayer = ({
     }
   };
 
-  const timeOfSlot = (current, slot) => current.startTime + slot * current.secondsPerSlot;
+  const timeOfStep = (current, step) => current.startTime + step * current.secondsPerStep;
 
+  // Schedules each step whose time falls within the look-ahead: all of its notes at once.
   const schedule = (current) => {
     const horizon = engine.currentTime + SCHEDULE_AHEAD_SECONDS;
-    const { notes } = current.song;
 
-    while (current.nextNote < notes.length && timeOfSlot(current, notes[current.nextNote].slot) < horizon) {
-      const note = notes[current.nextNote];
-      const time = timeOfSlot(current, note.slot);
+    while (current.nextStep < current.steps.length && timeOfStep(current, current.nextStep) < horizon) {
+      const step = current.nextStep;
+      const time = timeOfStep(current, step);
+      const notes = current.steps[step];
 
-      current.session.playNote({
-        frequency: note.frequency,
-        velocity: note.velocity,
-        voice: note.voice,
-        startTime: time,
-        durationSeconds: note.durationSlots * current.secondsPerSlot,
-      });
-
-      if (note.week !== null) {
-        current.due.push({ note, time });
-      }
-
-      current.nextNote += 1;
+      notes.forEach((note) =>
+        current.session.playNote({
+          frequency: note.frequency,
+          velocity: note.velocity,
+          voice: note.voice,
+          startTime: time,
+          durationSeconds: note.durationSteps * current.secondsPerStep,
+        }),
+      );
+      current.due.push({ step, time, notes: notes.filter(({ week }) => week !== null) });
+      current.nextStep += 1;
     }
   };
 
@@ -131,17 +130,20 @@ export const createPlayer = ({
     frame = null;
 
     const now = engine.currentTime;
+    let reached = null;
 
+    // Only the step sounding now is reported. Steps the clock passed while frames were stopped
+    // (a hidden tab) are skipped, rather than all lighting up at once when it comes back.
     while (current.due.length && current.due[0].time <= now) {
-      const { note, time } = current.due.shift();
+      reached = current.due.shift();
+    }
 
-      if (now - time <= STALE_NOTE_SECONDS) {
-        onNote(note);
+    if (reached) {
+      onStep({ step: reached.step, notes: reached.notes });
 
-        // A listener may have stopped or restarted playback.
-        if (myToken !== token) {
-          return;
-        }
+      // A listener may have stopped or restarted playback.
+      if (myToken !== token) {
+        return;
       }
     }
 
@@ -185,7 +187,7 @@ export const createPlayer = ({
    * Resolves once the music has started, or as soon as starting failed or was cancelled.
    */
   const play = async (song) => {
-    if (!song || !Array.isArray(song.notes) || !(song.daysPerSecond > 0) || !(song.slotCount > 0)) {
+    if (!song || !Array.isArray(song.notes) || !(song.weeksPerSecond > 0) || !Number.isInteger(song.stepCount) || song.stepCount < 1) {
       throw new TypeError('play() needs a song from generateSong().');
     }
 
@@ -207,15 +209,19 @@ export const createPlayer = ({
       return;
     }
 
-    const secondsPerSlot = 1 / song.daysPerSecond;
+    const secondsPerStep = 1 / song.weeksPerSecond;
+    // Every step, empty ones included, so silent weeks still take their time and are reported.
+    const steps = Array.from({ length: song.stepCount }, () => []);
+
+    song.notes.forEach((note) => steps[note.step]?.push(note));
 
     run = {
-      song,
+      steps,
       session: engine.createSession(),
-      secondsPerSlot,
+      secondsPerStep,
       startTime: engine.currentTime + LEAD_IN_SECONDS,
-      duration: song.slotCount * secondsPerSlot,
-      nextNote: 0,
+      duration: song.stepCount * secondsPerStep,
+      nextStep: 0,
       due: [],
     };
     setState(PlayerState.PLAYING);
