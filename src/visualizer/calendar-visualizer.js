@@ -1,9 +1,9 @@
-import { columnBox, measureColumns } from './geometry.js';
+import { columnEdge, measureColumns } from './geometry.js';
 import { createPlayhead } from './playhead.js';
 import { createCellEffects } from './cell-effects.js';
 
 // Shows a song's progress on its calendar, a week at a time: when the player reports that a week
-// has started, the playhead frames that week's column and the week's days with contributions light
+// has started, the playhead moves to that week's left edge and the week's days with contributions light
 // up. Days without contributions are left exactly as GitHub draws them. It generates no music and
 // plays no audio.
 
@@ -54,7 +54,7 @@ export const createCalendarVisualizer = ({
     });
   };
 
-  const move = (current) => current.playhead.moveTo(columnBox(current.layout, current.week));
+  const move = (current) => current.playhead.moveTo(columnEdge(current.layout, current.week));
 
   const layOut = (current) => {
     current.layout = measureColumns(container, cells);
@@ -77,7 +77,7 @@ export const createCalendarVisualizer = ({
   };
 
   return {
-    /** Shows the playhead on the first week. Call when the music starts. */
+    /** Shows the playhead at the first week. Call when the music starts. */
     start: ({ reducedMotion = false } = {}) => {
       stop();
 
@@ -107,7 +107,8 @@ export const createCalendarVisualizer = ({
       run = current;
     },
     /**
-     * A week has started playing: frame its column, put the previous week's cells back, and light
+     * A week has started playing: move the playhead to its left edge, put the previous week's cells
+     * back, and light
      * this week's days that have contributions. `notes` are its days' notes, as the player reports
      * them; they set how strongly each day glows.
      */
