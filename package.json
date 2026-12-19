@@ -9,8 +9,11 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "lint:ext": "web-ext lint",
+    "build": "web-ext build --overwrite-dest",
     "start": "web-ext run --target firefox-desktop --start-url https://github.com/torvalds",
-    "check:live": "node scripts/check-live.mjs"
+    "check:live": "node scripts/check-live.mjs --full && node scripts/check-live.mjs --reduced-motion",
+    "render": "node scripts/render-song.mjs",
+    "set-addon-id": "node scripts/set-addon-id.mjs"
   },
   "devDependencies": {
     "jsdom": "^31.3.0",
