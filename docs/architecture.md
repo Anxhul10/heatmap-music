@@ -186,9 +186,14 @@ and a separate `strength` (0–1) carries how busy the day was, for the visuals.
 An earlier build gave every day its own time slot (7 per week) and swept a thin bar across each
 column. It was replaced with weekly steps so that a week is heard and seen as one unit.
 
-Voices are synthesized from scratch: a triangle pluck, an inharmonic sine bell and a triangle bass,
-mixed through a gentle compressor. Rendering a dense year with `scripts/render-song.mjs` peaks at
-about −10 dBFS, with no clipping and no non-finite samples.
+Voices are synthesized from scratch: a triangle pluck, an inharmonic sine bell and a triangle bass.
+The output chain is session bus → master gain (the volume slider, 0.7 by default) → compressor
+(threshold −12 dB, ratio 4) → makeup gain (+2.5 dB, `OUTPUT_GAIN_DB`) → speakers.
+
+The makeup gain sits after the compressor so the lift is uniform and doesn't change the balance
+within a chord. Before it was added, renders of a dense year with `scripts/render-song.mjs` peaked
+at about −10 dBFS, with no clipping and no non-finite samples. So +2.5 dB should leave peaks near
+−7.5 dBFS at the default volume, but that hasn't been re-rendered yet.
 
 **Playback.** `player.js` groups the notes into one bucket per step, empty weeks included, and
 schedules each step's notes for the same start time. It schedules up to 1.2 s ahead on the audio
@@ -201,9 +206,10 @@ AudioContext, which freezes the clock that the music and visuals share, so the c
 Every playback has a token, and every async continuation (the unlock, resume, a listener's
 re-entrant stop) checks it.
 
-**Visuals (weekly, active days only).** The playhead is a frame around the playing week's column,
-sized from the measured column pitch. It jumps to the next column when that week's step is reported, with no
-slide, because a slide would trail the chord that is already sounding.
+**Visuals (weekly, active days only).** The playhead is a thin purple bar (Primer's
+`--fgColor-done`) at the left edge of the playing week: in the middle of the gap before the week's
+column, spanning the seven rows. It jumps to the next week's edge when that week's step is
+reported, with no slide, because a slide would trail the chord that is already sounding.
 
 Only days with contributions are animated. A day counts as active by its exact count when the
 calendar has counts, otherwise by its level, using the calendar data rather than the week index.
@@ -213,9 +219,12 @@ and scale more), then settles back over the second half of the week. When the ne
 the previous week's glows are cancelled, so only one week is ever lit. There is no trail, halo or
 end-of-song fade.
 
-The frame has no fill or shadow. Its border is half the gap between cells (at most 1.5 px), so it
-sits in the gaps around the column and never covers a cell. The glow's scale (at most 1.24×)
-stays within the 3 px gap as well.
+The bar is the gap minus 1 px wide (at most 2 px), so it leaves clear space on both sides and never
+covers a cell. It ignores the pointer, so the cells stay clickable. It has no glow, because a halo
+would tint the neighbouring cells, including days without contributions. The glow's scale on
+active days (at most 1.24×) stays within GitHub's 3 px gap as well.
+
+Earlier weekly builds framed the whole column with a rectangle. That was replaced with the bar.
 
 An earlier weekly build also lit every day of the column, giving empty days a faint outline. That
 misrepresented the heatmap, so it was removed.
