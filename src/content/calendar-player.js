@@ -52,7 +52,14 @@ export const mountCalendarPlayer = ({
 
   const legend = findLegend(table);
   const scroller = findScroller(table);
-  const visualizer = createCalendarVisualizer({ table, container: scroller, cells, song, ResizeObserverClass });
+  const visualizer = createCalendarVisualizer({
+    table,
+    container: scroller,
+    cells,
+    weeks: calendar.weeks,
+    song,
+    ResizeObserverClass,
+  });
   let controls = null;
 
   if (!legend) {
