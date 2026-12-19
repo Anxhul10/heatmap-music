@@ -1,9 +1,10 @@
-import { measureColumns, xAtSlot, xAtWeek } from './geometry.js';
+import { columnBox, measureColumns } from './geometry.js';
 import { createPlayhead } from './playhead.js';
 import { createCellEffects } from './cell-effects.js';
 
-// Shows a song's progress on its calendar: the playhead and the cell effects, driven by the
-// player's note and progress reports. It generates no music and plays no audio.
+// Shows a song's progress on its calendar, a week at a time: when the player reports that a week
+// has started, the playhead moves to that week's column and all of the column's cells light up
+// together. It generates no music and plays no audio.
 
 /**
  * @param {{
@@ -19,15 +20,12 @@ export const createCalendarVisualizer = ({
   song,
   ResizeObserverClass = globalThis.ResizeObserver,
 }) => {
+  const weekMs = 1000 / song.weeksPerSecond;
   let run = null;
   // Effects still fading after the last song ended, cancelled by the next start or by destroy.
   let fading = null;
 
-  const move = (current) => {
-    const x = current.reducedMotion ? xAtWeek(current.layout, current.slot) : xAtSlot(current.layout, current.slot);
-
-    current.playhead.moveTo(x);
-  };
+  const move = (current) => current.playhead.moveTo(columnBox(current.layout, current.week));
 
   const layOut = (current) => {
     current.layout = measureColumns(container, cells);
@@ -50,17 +48,16 @@ export const createCalendarVisualizer = ({
   };
 
   return {
-    /** Shows the playhead at the start. Call when the music starts. */
+    /** Shows the playhead on the first week. Call when the music starts. */
     start: ({ reducedMotion = false } = {}) => {
       stop();
       fading?.clear();
       fading = null;
 
       const current = {
-        playhead: createPlayhead({ container }),
+        playhead: createPlayhead({ container, reducedMotion }),
         effects: createCellEffects({ reducedMotion }),
-        reducedMotion,
-        slot: 0,
+        week: 0,
         layout: null,
         observer: null,
       };
@@ -82,25 +79,18 @@ export const createCalendarVisualizer = ({
 
       run = current;
     },
-    /** A day's note is sounding: light up its cell. */
-    noteOn: (note) => {
-      const cell = cells[note.week]?.[note.weekday];
-
-      if (!run || !cell) {
+    /**
+     * A week has started playing: frame its column and light all of its cells. `notes` are its
+     * days' notes, as the player reports them.
+     */
+    step: ({ step, notes }) => {
+      if (!run || step < 0 || step >= cells.length) {
         return;
       }
 
-      run.effects.glow(cell, {
-        strength: Math.min(Math.max((note.velocity - 0.3) / 0.7, 0), 1),
-        durationMs: (note.durationSlots / song.daysPerSecond) * 1000,
-      });
-    },
-    /** Moves the playhead to `position` (0–1) through the song. */
-    progress: ({ position }) => {
-      if (run) {
-        run.slot = position * song.slotCount;
-        move(run);
-      }
+      run.week = step;
+      move(run);
+      run.effects.lightWeek(cells[step], notes, weekMs);
     },
     pause: () => run?.effects.pause(),
     resume: () => run?.effects.resume(),
@@ -123,6 +113,10 @@ export const createCalendarVisualizer = ({
     },
     get isRunning() {
       return run !== null;
+    },
+    /** The week the playhead is on, or null when not playing. */
+    get week() {
+      return run ? run.week : null;
     },
   };
 };

@@ -3,33 +3,38 @@
 // Cells can be fractions of a pixel wide (browser zoom, a fluid layout), so everything is measured
 // with getBoundingClientRect and never rounded: rounded offsets would drift across 53 columns and
 // leave the playhead visibly off by the end of the year.
-
-const DAYS_PER_WEEK = 7;
+//
+// Cells may be mid-glow, which scales them up about their centres. So positions are taken from
+// cell centres, which scaling doesn't move, and the cell size is the smallest measured, which is
+// an unscaled cell's.
 
 /**
  * Measures the columns of `cells` (`cells[week][weekday]`, null for padding) in the coordinates of
  * `container`'s scrollable content, which is where an absolutely positioned child of it goes.
  *
- * @returns {{ lefts: number[], step: number, top: number, height: number }} `lefts[week]` is the
- *   left edge of the week's cells, `step` the distance from one column to the next, and `top`
- *   and `height` the span from the top of the first row to the bottom of the last.
+ * @returns {{ lefts: number[], step: number, cellWidth: number, top: number, height: number }}
+ *   `lefts[week]` is the left edge of the week's cells, `step` the distance from one column to
+ *   the next, `cellWidth` the width of a cell, and `top` and `height` the span from the top of the
+ *   first row to the bottom of the last.
  */
 export const measureColumns = (container, cells) => {
   const box = container.getBoundingClientRect();
   const originX = box.left + container.clientLeft - container.scrollLeft;
   const originY = box.top + container.clientTop - container.scrollTop;
   const rects = cells.map((week) => week.map((cell) => cell?.getBoundingClientRect() ?? null));
+  const measured = rects.flat().filter(Boolean);
+  const cellWidth = measured.length ? Math.min(...measured.map(({ width }) => width)) : 0;
+  const cellHeight = measured.length ? Math.min(...measured.map(({ height }) => height)) : 0;
   const lefts = rects.map((week) => {
     const rect = week.find(Boolean);
 
-    return rect ? rect.left - originX : null;
+    return rect ? rect.left + rect.width / 2 - cellWidth / 2 - originX : null;
   });
 
   // Padding weeks have no cells; they can only be the first or last, so fill them from a
   // neighbour once the step is known.
   const known = lefts.map((left, week) => [week, left]).filter(([, left]) => left !== null);
-  const firstRect = rects.flat().find(Boolean);
-  let step = firstRect ? firstRect.width : 0;
+  let step = cellWidth;
 
   if (known.length >= 2) {
     const [firstWeek, firstLeft] = known[0];
@@ -51,29 +56,28 @@ export const measureColumns = (container, cells) => {
     return nearestLeft + (week - nearestWeek) * step;
   });
 
-  const rowTops = rects.flat().filter(Boolean).map((rect) => rect.top - originY);
-  const rowBottoms = rects.flat().filter(Boolean).map((rect) => rect.bottom - originY);
-  const top = rowTops.length ? Math.min(...rowTops) : 0;
-  const bottom = rowBottoms.length ? Math.max(...rowBottoms) : 0;
+  const centresY = measured.map((rect) => rect.top + rect.height / 2 - originY);
+  const top = centresY.length ? Math.min(...centresY) - cellHeight / 2 : 0;
+  const bottom = centresY.length ? Math.max(...centresY) + cellHeight / 2 : 0;
 
-  return { lefts: filled, step, top, height: bottom - top };
+  return { lefts: filled, step, cellWidth, top, height: bottom - top };
 };
 
 /**
- * Where the playhead is at `slot` (fractional, one slot per day): it crosses each week's column
- * while that week's days play, so it reaches each day's cell as its note sounds.
+ * The box around week `week`'s column, gaps included: half the gap to each neighbour, so boxes of
+ * neighbouring weeks meet without overlapping. Weeks past the end continue at the same step.
+ *
+ * @returns {{ left: number, width: number }}
  */
-export const xAtSlot = ({ lefts, step }, slot) => {
+export const columnBox = ({ lefts, step, cellWidth }, week) => {
+  const gap = Math.max(step - cellWidth, 0);
+
   if (lefts.length === 0) {
-    return 0;
+    return { left: 0, width: cellWidth + gap };
   }
 
-  const weekPosition = Math.max(slot, 0) / DAYS_PER_WEEK;
-  const week = Math.min(Math.floor(weekPosition), lefts.length - 1);
+  const index = Math.max(week, 0);
+  const left = index < lefts.length ? lefts[index] : lefts.at(-1) + (index - lefts.length + 1) * step;
 
-  return lefts[week] + (weekPosition - week) * step;
+  return { left: left - gap / 2, width: cellWidth + gap };
 };
-
-/** Where the playhead sits for `slot` when motion is reduced: on the week's column, no sweep. */
-export const xAtWeek = ({ lefts }, slot) =>
-  lefts.length ? lefts[Math.min(Math.floor(Math.max(slot, 0) / DAYS_PER_WEEK), lefts.length - 1)] : 0;
