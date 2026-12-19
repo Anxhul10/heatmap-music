@@ -1,24 +1,45 @@
-// Loads the extension into a real, headless Firefox over WebDriver BiDi, opens live GitHub
-// profiles, and prints what the content script logged about each calendar, next to what the page
-// itself says, so extraction can be checked against GitHub as it is today.
+// End-to-end checks in real Firefox, against live GitHub. Loads the extension into a headless
+// Firefox over WebDriver BiDi, then plays, pauses, stops, resizes, switches years and navigates
+// the way a user would (real pointer clicks, so audio is allowed to start), and checks what ends
+// up on the page after each step. Exits non-zero if any check fails.
 //
-//   node scripts/check-live.mjs [username ...]
+//   node scripts/check-live.mjs [--reduced-motion] [--dark] [--full] [--package <zip>] [--screenshots <dir>]
 //
-// Needs Firefox 138 or later on PATH (or FIREFOX=/path/to/firefox).
+// --full also plays a song to the end; --package installs a built zip instead of the source folder.
+//
+// Needs Firefox 138 or later on PATH (or FIREFOX=/path/to/firefox), and network access.
 import { spawn } from 'node:child_process';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 const EXTENSION_DIR = resolve(import.meta.dirname, '..');
-const USERS = process.argv.slice(2).length ? process.argv.slice(2) : ['torvalds', 'octocat'];
 const LOG_PREFIX = '[contribution-music]';
-const SETTLE_MS = 8000;
+const args = process.argv.slice(2);
+const REDUCED_MOTION = args.includes('--reduced-motion');
+const DARK = args.includes('--dark');
+const PACKAGE = args.includes('--package') ? resolve(args[args.indexOf('--package') + 1]) : null;
+const SCREENSHOT_DIR = args.includes('--screenshots') ? resolve(args[args.indexOf('--screenshots') + 1]) : null;
+const BUSY_USER = 'torvalds';
+const EMPTY_USER = 'octocat';
+const ORGANISATION = 'mozilla';
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
+// ---------------------------------------------------------------- Firefox and BiDi plumbing
+
 const startFirefox = async () => {
   const profile = await mkdtemp(join(tmpdir(), 'contribution-music-'));
+  const prefs = [
+    // Audio may start on a real click; nothing else is relaxed.
+    'user_pref("media.autoplay.default", 1);',
+    REDUCED_MOTION ? 'user_pref("ui.prefersReducedMotion", 1);' : '',
+    // Pages see prefers-color-scheme: dark, which GitHub's default theme follows.
+    DARK ? 'user_pref("layout.css.prefers-color-scheme.content-override", 0);' : '',
+  ];
+
+  await writeFile(join(profile, 'user.js'), prefs.join('\n'));
+
   const firefox = spawn(
     process.env.FIREFOX ?? 'firefox',
     ['--headless', '--no-remote', '--profile', profile, '--remote-debugging-port=0', 'about:blank'],
@@ -81,17 +102,43 @@ const connect = async (url) => {
   return { send, onEvent: (listener) => listeners.add(listener), close: () => socket.close() };
 };
 
-// What GitHub's page itself shows, to compare with what the extension read.
-const PAGE_FACTS = `(() => {
-  const heading = document.querySelector('#js-contribution-activity-description');
-  const days = document.querySelectorAll('table.ContributionCalendar-grid td[data-date]');
-  return JSON.stringify({
-    heading: heading ? heading.textContent.trim().replace(/\\s+/g, ' ') : null,
-    days: days.length,
-    from: days.length ? [...days].map((d) => d.dataset.date).sort()[0] : null,
-    to: days.length ? [...days].map((d) => d.dataset.date).sort().at(-1) : null,
-  });
-})()`;
+// ---------------------------------------------------------------- Checks
+
+const results = [];
+
+const check = (name, passed, detail = '') => {
+  results.push({ name, passed });
+  console.log(`  ${passed ? 'PASS' : 'FAIL'} ${name}${detail ? ` — ${detail}` : ''}`);
+};
+
+// Page-side expressions. The controls' shadow root is closed, so the page sees their host, its
+// data-state mirror, the playhead, and the animations on GitHub's cells.
+const PAGE = {
+  hosts: `(document.querySelectorAll('[data-contribution-music="controls"]').length)`,
+  state: `(document.querySelector('[data-contribution-music="controls"]')?.dataset.state ?? null)`,
+  disabled: `document.querySelector('[data-contribution-music="controls"]')?.dataset.disabled === 'true'`,
+  styled: `(() => { const host = document.querySelector('[data-contribution-music="controls"]');
+    if (!host) return false; const style = getComputedStyle(host);
+    return style.marginRight === '12px' && style.visibility === 'visible'; })()`,
+  playheads: `(document.querySelectorAll('[data-contribution-music="playhead"]').length)`,
+  playheadX: `(() => { const p = document.querySelector('[data-contribution-music="playhead"]');
+    return p ? Number(/translateX\\(([-\\d.]+)px\\)/.exec(p.style.transform)?.[1] ?? NaN) : null; })()`,
+  cellAnimations: `([...document.querySelectorAll('td.ContributionCalendar-day')].reduce((n, c) => n + c.getAnimations().length, 0))`,
+  scaledAnimations: `[...document.querySelectorAll('td.ContributionCalendar-day')].flatMap((c) => c.getAnimations())
+    .filter((a) => a.effect?.getKeyframes().some((k) => k.transform && k.transform !== 'none')).length`,
+  columnLefts: `(() => { const table = document.querySelector('table.ContributionCalendar-grid');
+    const scroller = table.parentElement; const box = scroller.getBoundingClientRect();
+    const origin = box.left + scroller.clientLeft - scroller.scrollLeft;
+    const lefts = new Set();
+    table.querySelectorAll('td[data-date]').forEach((c) => lefts.add(c.getBoundingClientRect().left - origin));
+    return [...lefts].sort((a, b) => a - b); })()`,
+  tableWidth: `document.querySelector('table.ContributionCalendar-grid')?.getBoundingClientRect().width ?? 0`,
+  extracted: `(() => {
+    const heading = document.querySelector('#js-contribution-activity-description');
+    const days = [...document.querySelectorAll('table.ContributionCalendar-grid td[data-date]')];
+    return JSON.stringify({ heading: heading ? heading.textContent.trim().replace(/\\s+/g, ' ') : null, days: days.length });
+  })()`,
+};
 
 const main = async () => {
   const { firefox, profile, url } = await startFirefox();
@@ -100,7 +147,9 @@ const main = async () => {
   try {
     bidi = await connect(url);
     await bidi.send('session.new', { capabilities: {} });
-    await bidi.send('webExtension.install', { extensionData: { type: 'path', path: EXTENSION_DIR } });
+    await bidi.send('webExtension.install', {
+      extensionData: PACKAGE ? { type: 'archivePath', path: PACKAGE } : { type: 'path', path: EXTENSION_DIR },
+    });
     await bidi.send('session.subscribe', { events: ['log.entryAdded'] });
 
     const logs = [];
@@ -113,54 +162,285 @@ const main = async () => {
 
     const { contexts } = await bidi.send('browsingContext.getTree');
     const context = contexts[0].context;
+
+    await bidi.send('browsingContext.setViewport', { context, viewport: { width: 1280, height: 900 } });
+
     const evaluate = async (expression) => {
-      const { result } = await bidi.send('script.evaluate', {
+      const { result, exceptionDetails } = await bidi.send('script.evaluate', {
         expression,
         target: { context },
         awaitPromise: true,
+        resultOwnership: 'none',
       });
 
-      return result.value;
-    };
+      if (exceptionDetails) {
+        throw new Error(`Page script failed: ${exceptionDetails.text}`);
+      }
 
-    const report = (label) => {
-      console.log(`\n=== ${label}`);
-      logs.splice(0).forEach(({ level, text, args }) => {
-        const detail = args?.find((arg) => arg.type === 'object');
-        console.log(`  [${level}] ${text}`);
-        if (detail) {
-          console.log(`    ${JSON.stringify(Object.fromEntries(detail.value.map(([k, v]) => [k, v.value])))}`);
+      const unwrap = (value) => {
+        if (value.type === 'array') {
+          return value.value.map(unwrap);
         }
-      });
+        return value.value ?? null;
+      };
+
+      return unwrap(result);
     };
 
-    for (const user of USERS) {
-      await bidi.send('browsingContext.navigate', { context, url: `https://github.com/${user}`, wait: 'complete' });
-      await sleep(SETTLE_MS);
-      report(`github.com/${user}`);
-      console.log(`  page: ${await evaluate(PAGE_FACTS)}`);
+    const waitFor = async (expression, timeoutMs = 10000) => {
+      const deadline = Date.now() + timeoutMs;
+
+      while (Date.now() < deadline) {
+        const value = await evaluate(expression);
+
+        if (value) {
+          return value;
+        }
+        await sleep(100);
+      }
+
+      return evaluate(expression);
+    };
+
+    const navigate = async (path) => {
+      logs.length = 0;
+      await bidi.send('browsingContext.navigate', { context, url: `https://github.com/${path}`, wait: 'complete' });
+    };
+
+    // Clicks the controls' nth button (0 = play/pause, 1 = stop), with a real pointer.
+    const clickControl = async (index) => {
+      // Scrolled instantly, then measured a frame later, so the click can't land mid-scroll.
+      const point = await evaluate(`(async () => {
+        const host = document.querySelector('[data-contribution-music="controls"]');
+        host.scrollIntoView({ block: 'center', behavior: 'instant' });
+        await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+        const box = host.getBoundingClientRect();
+        return JSON.stringify({ x: Math.round(box.left + 12 + ${index} * 26), y: Math.round(box.top + box.height / 2) });
+      })()`);
+      const { x, y } = JSON.parse(point);
+
+      await bidi.send('input.performActions', {
+        context,
+        actions: [
+          {
+            type: 'pointer',
+            id: 'mouse',
+            parameters: { pointerType: 'mouse' },
+            actions: [
+              { type: 'pointerMove', x, y, origin: 'viewport' },
+              { type: 'pointerDown', button: 0 },
+              { type: 'pointerUp', button: 0 },
+            ],
+          },
+        ],
+      });
+      await bidi.send('input.releaseActions', { context });
+    };
+
+    const screenshot = async (name) => {
+      if (!SCREENSHOT_DIR) {
+        return;
+      }
+
+      const box = JSON.parse(
+        await evaluate(`(() => {
+          const area = document.querySelector('.js-yearly-contributions');
+          area.scrollIntoView({ block: 'center', behavior: 'instant' });
+          const r = area.getBoundingClientRect();
+          return JSON.stringify({ x: r.left - 8, y: r.top - 8, width: r.width + 16, height: Math.min(r.height, 260) + 16 });
+        })()`),
+      );
+      const { data } = await bidi.send('browsingContext.captureScreenshot', { context, clip: { type: 'box', ...box } });
+
+      await mkdir(SCREENSHOT_DIR, { recursive: true });
+      await writeFile(join(SCREENSHOT_DIR, `${name}.png`), Buffer.from(data, 'base64'));
+    };
+
+    const problems = () => logs.filter(({ level }) => level === 'error' || level === 'warn').map(({ text }) => text);
+
+    console.log(`Firefox, ${PACKAGE ? `package ${PACKAGE}` : 'source folder'}${REDUCED_MOTION ? ', reduced motion' : ''}${DARK ? ', dark theme' : ''}`);
+
+    // ------------------------------------------------------------ An organisation: no calendar
+    console.log(`\ngithub.com/${ORGANISATION}`);
+    await navigate(ORGANISATION);
+    await sleep(3000);
+    check('adds nothing to a page without a calendar', (await evaluate(PAGE.hosts)) === 0);
+
+    // ------------------------------------------------------------ An empty profile
+    console.log(`\ngithub.com/${EMPTY_USER}`);
+    await navigate(EMPTY_USER);
+    await waitFor(`${PAGE.hosts} === 1`);
+    check('adds a player to an empty calendar', (await evaluate(PAGE.hosts)) === 1);
+    check('disables play when there is nothing to play', await evaluate(PAGE.disabled));
+    await clickControl(0);
+    await sleep(500);
+    check('ignores clicks on the disabled play button', (await evaluate(PAGE.state)) === 'idle');
+
+    // ------------------------------------------------------------ A busy profile
+    console.log(`\ngithub.com/${BUSY_USER}`);
+    await navigate(BUSY_USER);
+    await waitFor(`${PAGE.hosts} === 1`);
+    check('adds one player beside the legend', (await evaluate(PAGE.hosts)) === 1);
+    check('loads the extension stylesheet despite the page CSP', await waitFor(PAGE.styled, 5000));
+    check('logs no warnings or errors', problems().length === 0, problems().join(' | '));
+    await screenshot(DARK ? 'idle-dark' : 'idle');
+
+    const clickedAt = Date.now();
+    await clickControl(0);
+    const started = (await waitFor(`${PAGE.state} === 'playing'`, 15000)) === true;
+    check('plays on a real click', started, `${started ? 'started' : 'still'} ${await evaluate(PAGE.state)} after ${Date.now() - clickedAt} ms`);
+    check('shows the playhead', (await evaluate(PAGE.playheads)) === 1);
+    await sleep(2500);
+
+    const x1 = await evaluate(PAGE.playheadX);
+    await sleep(1000);
+    const x2 = await evaluate(PAGE.playheadX);
+
+    check('moves the playhead across the calendar', x2 > x1, `${x1?.toFixed(1)} → ${x2?.toFixed(1)}`);
+    check('animates the cells as their notes play', (await evaluate(PAGE.cellAnimations)) > 0);
+
+    if (REDUCED_MOTION) {
+      const lefts = await evaluate(PAGE.columnLefts);
+
+      check('steps the playhead from column to column', lefts.some((left) => Math.abs(left - x2) < 1.5), `x=${x2?.toFixed(2)}`);
+      check('neither scales nor sweeps the cells', (await evaluate(PAGE.scaledAnimations)) === 0);
+    } else {
+      check('glows the cells', (await evaluate(PAGE.scaledAnimations)) > 0);
     }
 
-    // Switching years swaps the calendar in place, without a page load.
-    const year = await evaluate(`(() => {
-      window.__noReload = true;
-      const link = [...document.querySelectorAll('a.js-year-link')][1];
-      link?.click();
-      return link ? link.textContent.trim() : null;
-    })()`);
+    await screenshot(`playing${REDUCED_MOTION ? '-reduced-motion' : ''}${DARK ? '-dark' : ''}`);
 
-    if (year) {
-      await sleep(SETTLE_MS);
-      report(`switched to ${year} on github.com/${USERS.at(-1)}`);
-      console.log(`  page reloaded: ${!(await evaluate('window.__noReload === true'))}`);
-      console.log(`  page: ${await evaluate(PAGE_FACTS)}`);
+    // Pause and resume.
+    await clickControl(0);
+    check('pauses', (await waitFor(`${PAGE.state} === 'paused'`, 3000)) === true);
+    const pausedAt = await evaluate(PAGE.playheadX);
+    await sleep(1200);
+    check('holds the playhead while paused', (await evaluate(PAGE.playheadX)) === pausedAt);
+    await clickControl(0);
+    check('resumes', (await waitFor(`${PAGE.state} === 'playing'`, 3000)) === true);
+    await sleep(800);
+    check('moves on from where it paused', (await evaluate(PAGE.playheadX)) > pausedAt);
+
+    // Resizing mid-song keeps the playhead on the calendar.
+    await bidi.send('browsingContext.setViewport', { context, viewport: { width: 700, height: 900 } });
+    await sleep(800);
+    const lefts = await evaluate(PAGE.columnLefts);
+    const xResized = await evaluate(PAGE.playheadX);
+    check(
+      'keeps the playhead on the calendar after a resize',
+      xResized >= lefts[0] - 1 && xResized <= lefts.at(-1) + 20,
+      `x=${xResized?.toFixed(1)}, columns ${lefts[0]?.toFixed(1)}–${lefts.at(-1)?.toFixed(1)}`,
+    );
+    await bidi.send('browsingContext.setViewport', { context, viewport: { width: 1280, height: 900 } });
+    await sleep(300);
+
+    // Stop.
+    await clickControl(1);
+    check('stops', (await waitFor(`${PAGE.state} === 'idle'`, 3000)) === true);
+    await sleep(300);
+    check('removes the playhead when stopped', (await evaluate(PAGE.playheads)) === 0);
+    check('restores every cell when stopped', (await evaluate(PAGE.cellAnimations)) === 0);
+
+    // Repeated play and stop.
+    for (let round = 0; round < 4; round += 1) {
+      await clickControl(0);
+      await sleep(250);
+      await clickControl(1);
+      await sleep(150);
     }
+    await sleep(400);
+    check(
+      'is left clean by rapid play and stop',
+      (await evaluate(`${PAGE.state} === 'idle' && ${PAGE.playheads} === 0 && ${PAGE.cellAnimations} === 0 && ${PAGE.hosts} === 1`)) === true,
+    );
+
+    // Switching years mid-song replaces the calendar in place.
+    await clickControl(0);
+    await waitFor(`${PAGE.state} === 'playing'`, 3000);
+    await sleep(1000);
+    await evaluate(`window.__sameDocument = true; [...document.querySelectorAll('a.js-year-link')][1].click(); true`);
+    await waitFor(`document.querySelector('#js-contribution-activity-description')?.textContent.includes(' in 20')`, 10000);
+    await sleep(1500);
+    check('switches years without a page load', (await evaluate('window.__sameDocument === true')) === true);
+    check(
+      'replaces the player with one for the new year, idle',
+      (await evaluate(`${PAGE.hosts} === 1 && ${PAGE.state} === 'idle'`)) === true,
+    );
+    check('leaves no playhead or lit cells from the old year', (await evaluate(`${PAGE.playheads} + ${PAGE.cellAnimations}`)) === 0);
+
+    // Navigating away mid-song, then back.
+    await navigate(BUSY_USER);
+    await waitFor(`${PAGE.hosts} === 1`);
+    await clickControl(0);
+    await waitFor(`${PAGE.state} === 'playing'`, 3000);
+    await sleep(800);
+    await evaluate(`window.__sameDocument = true;
+      document.querySelector('a[href$="?tab=repositories"]').click(); true`);
+    await waitFor(`location.search.includes('tab=repositories') && !document.querySelector('table.ContributionCalendar-grid')`, 10000);
+    await sleep(800);
+    const softNavigation = (await evaluate('window.__sameDocument === true')) === true;
+    check(
+      `leaves nothing behind after navigating away mid-song (${softNavigation ? 'in-page navigation' : 'full page load'})`,
+      (await evaluate(`${PAGE.hosts} + ${PAGE.playheads}`)) === 0,
+    );
+
+    await bidi.send('browsingContext.traverseHistory', { context, delta: -1 });
+    await waitFor(`${PAGE.hosts} >= 1`, 10000);
+    await sleep(1500);
+    check(
+      'comes back with exactly one idle player',
+      (await evaluate(`${PAGE.hosts} === 1 && ${PAGE.state} === 'idle' && ${PAGE.playheads} === 0`)) === true,
+      `hosts=${await evaluate(PAGE.hosts)}, state=${await evaluate(PAGE.state)}`,
+    );
+    await clickControl(0);
+    check('plays again after coming back', (await waitFor(`${PAGE.state} === 'playing'`, 3000)) === true);
+    await clickControl(1);
+
+    // A full page load away mid-song, then back (possibly from the back-forward cache).
+    await clickControl(0);
+    await waitFor(`${PAGE.state} === 'playing'`, 3000);
+    await sleep(500);
+    await navigate(EMPTY_USER);
+    await waitFor(`${PAGE.hosts} === 1`);
+    await bidi.send('browsingContext.traverseHistory', { context, delta: -1 });
+    await waitFor(`location.pathname === '/${BUSY_USER}' && ${PAGE.hosts} >= 1`, 10000);
+    await sleep(1500);
+    check(
+      'comes back from a full page load with one idle player and a clean calendar',
+      (await evaluate(`${PAGE.hosts} === 1 && ${PAGE.state} === 'idle' && ${PAGE.playheads} === 0 && ${PAGE.cellAnimations} === 0`)) === true,
+      `hosts=${await evaluate(PAGE.hosts)}, state=${await evaluate(PAGE.state)}, playheads=${await evaluate(PAGE.playheads)}`,
+    );
+    await clickControl(0);
+    check('plays again after coming back from a full page load', (await waitFor(`${PAGE.state} === 'playing'`, 3000)) === true);
+    await clickControl(1);
+    await waitFor(`${PAGE.state} === 'idle'`, 3000);
+
+    // Extraction against the page itself.
+    const extracted = JSON.parse(await evaluate(PAGE.extracted));
+    const found = logs.find(({ text }) => text.includes('Found a contribution calendar'));
+    check('reads the calendar the page shows', Boolean(found) && extracted.days > 0, extracted.heading ?? '');
+
+    // A song played to the end goes back to idle and restores the calendar.
+    if (args.includes('--full')) {
+      await clickControl(0);
+      await waitFor(`${PAGE.state} === 'playing'`, 3000);
+      check('plays to the end', (await waitFor(`${PAGE.state} === 'idle'`, 90000)) === true);
+      await sleep(2600);
+      check('fades the calendar back afterwards', (await evaluate(`${PAGE.playheads} + ${PAGE.cellAnimations}`)) === 0);
+    }
+
+    check('logged no warnings or errors throughout', problems().length === 0, problems().join(' | '));
   } finally {
     bidi?.close();
     firefox.kill();
     await sleep(500);
     await rm(profile, { recursive: true, force: true });
   }
+
+  const failed = results.filter(({ passed }) => !passed);
+
+  console.log(`\n${results.length - failed.length}/${results.length} checks passed.`);
+  process.exitCode = failed.length ? 1 : 0;
 };
 
 main().catch((error) => {
