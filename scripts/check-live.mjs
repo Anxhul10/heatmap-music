@@ -138,74 +138,74 @@ const PAGE = {
       lefts.add(Math.round((r.left + r.width / 2 - c.offsetWidth / 2 - origin) * 100) / 100);
     });
     return [...lefts].sort((a, b) => a - b); })()`,
-  // The week inside the playhead's frame: its days with and without contributions, and which are lit.
-  framedWeek: `(() => {
+  // The week whose column starts just right of the playhead bar: its days with and without
+  // contributions, which are lit, and where the bar is relative to the cells.
+  playingWeek: `(() => {
     const p = document.querySelector('[data-contribution-music="playhead"]');
     const table = document.querySelector('table.ContributionCalendar-grid');
     if (!p || !table) return null;
-    const scroller = table.parentElement; const box = scroller.getBoundingClientRect();
-    const origin = box.left + scroller.clientLeft - scroller.scrollLeft;
-    const left = Number(/translateX\\(([-\\d.]+)px\\)/.exec(p.style.transform)?.[1]);
-    const right = left + parseFloat(p.style.width);
-    const inFrame = [...table.querySelectorAll('td[data-date]')].filter((cell) => {
-      const r = cell.getBoundingClientRect(); const centre = r.left + r.width / 2 - origin;
-      return centre > left && centre < right;
+    const bar = p.getBoundingClientRect();
+    // Each cell's own box, unscaled by any glow.
+    const boxes = [...table.querySelectorAll('td[data-date]')].map((cell) => {
+      const r = cell.getBoundingClientRect();
+      const cx = r.left + r.width / 2; const cy = r.top + r.height / 2;
+      return { cell, left: cx - cell.offsetWidth / 2, right: cx + cell.offsetWidth / 2, top: cy - cell.offsetHeight / 2, bottom: cy + cell.offsetHeight / 2 };
     });
-    const weeks = new Set(inFrame.map((cell) => cell.dataset.ix));
-    const isLit = (cell) => cell.getAnimations().length > 0;
-    const active = inFrame.filter((cell) => cell.dataset.level !== '0');
-    const inactive = inFrame.filter((cell) => cell.dataset.level === '0');
+    const after = boxes.filter(({ left }) => left >= bar.right - 0.01);
+    if (!after.length) return null;
+    const columnLeft = Math.min(...after.map(({ left }) => left));
+    const column = boxes.filter(({ left }) => Math.abs(left - columnLeft) < 0.5);
+    const before = boxes.filter(({ right }) => right <= bar.left + 0.01);
+    const previousRight = before.length ? Math.max(...before.map(({ right }) => right)) : null;
+    const isLit = ({ cell }) => cell.getAnimations().length > 0;
+    const active = column.filter(({ cell }) => cell.dataset.level !== '0');
+    const inactive = column.filter(({ cell }) => cell.dataset.level === '0');
     return JSON.stringify({
-      weeks: [...weeks],
+      weeks: [...new Set(column.map(({ cell }) => cell.dataset.ix))],
       active: active.length,
       activeLit: active.filter(isLit).length,
       inactive: inactive.length,
       inactiveLit: inactive.filter(isLit).length,
+      clearRight: columnLeft - bar.right,
+      clearLeft: previousRight === null ? null : bar.left - previousRight,
+      barWidth: bar.width,
+      barTop: bar.top,
+      barBottom: bar.bottom,
+      gridTop: Math.min(...boxes.map(({ top }) => top)),
+      gridBottom: Math.max(...boxes.map(({ bottom }) => bottom)),
+      colour: getComputedStyle(p).backgroundColor,
+      border: getComputedStyle(p).borderLeftWidth,
+      shadow: getComputedStyle(p).boxShadow,
     });
   })()`,
   // Days without contributions that have any animation on them. Must always be 0.
   zeroDaysAnimated: `([...document.querySelectorAll('table.ContributionCalendar-grid td[data-level="0"]')]
     .filter((cell) => cell.getAnimations().length > 0).length)`,
-  // How far the frame's inner edges reach into any cell (0 when it stays in the gaps).
-  frameOverlap: `(() => {
+  // How far the playhead bar reaches into any cell (0 when it stays in the gaps).
+  barOverlap: `(() => {
     const p = document.querySelector('[data-contribution-music="playhead"]');
     if (!p) return null;
-    const outer = p.getBoundingClientRect();
-    const border = parseFloat(getComputedStyle(p).borderLeftWidth);
-    const inner = { left: outer.left + border, right: outer.right - border, top: outer.top + border, bottom: outer.bottom - border };
+    const bar = p.getBoundingClientRect();
     let worst = 0;
     document.querySelectorAll('table.ContributionCalendar-grid td[data-date]').forEach((cell) => {
       // The cell's own box, unscaled by any glow.
       const r = cell.getBoundingClientRect();
       const cx = r.left + r.width / 2; const cy = r.top + r.height / 2;
-      const w = cell.offsetWidth; const h = cell.offsetHeight;
-      const c = { left: cx - w / 2, right: cx + w / 2, top: cy - h / 2, bottom: cy + h / 2 };
-      const overlapX = Math.min(c.right, outer.right) - Math.max(c.left, outer.left);
-      const overlapY = Math.min(c.bottom, outer.bottom) - Math.max(c.top, outer.top);
-      if (overlapX <= 0 || overlapY <= 0) return;
-      // The cell is under the frame's box: it must sit entirely inside the inner edges.
-      worst = Math.max(worst, inner.left - c.left, c.right - inner.right, inner.top - c.top, c.bottom - inner.bottom);
+      const overlapX = Math.min(cx + cell.offsetWidth / 2, bar.right) - Math.max(cx - cell.offsetWidth / 2, bar.left);
+      const overlapY = Math.min(cy + cell.offsetHeight / 2, bar.bottom) - Math.max(cy - cell.offsetHeight / 2, bar.top);
+      if (overlapX > 0 && overlapY > 0) worst = Math.max(worst, overlapX);
     });
     return worst;
   })()`,
-  // Weeks with a glow still in progress, and where the frame and those weeks' cells are.
+  // Weeks with a glow still in progress.
   currentWeeks: `(() => {
     const table = document.querySelector('table.ContributionCalendar-grid');
-    const p = document.querySelector('[data-contribution-music="playhead"]');
-    const scroller = table.parentElement; const box = scroller.getBoundingClientRect();
-    const origin = box.left + scroller.clientLeft - scroller.scrollLeft;
     const current = [...table.querySelectorAll('td[data-date]')].filter((cell) => cell.getAnimations().some((a) => {
       const { duration } = a.effect.getComputedTiming();
       return duration > 0 && a.currentTime !== null && a.currentTime < duration;
     }));
     const weeks = [...new Set(current.map((cell) => Number(cell.dataset.ix)))].sort((a, b) => a - b);
-    const lefts = weeks.map((ix) => {
-      const cell = table.querySelector('td[data-ix="' + ix + '"]');
-      const r = cell.getBoundingClientRect();
-      return Math.round((r.left + r.width / 2 - cell.offsetWidth / 2 - origin) * 100) / 100;
-    });
-    const frame = p ? Number(/translateX\\(([-\\d.]+)px\\)/.exec(p.style.transform)?.[1]) : null;
-    return JSON.stringify({ weeks, lefts, frame, frameWidth: p ? parseFloat(p.style.width) : null });
+    return JSON.stringify({ weeks });
   })()`,
   tableWidth: `document.querySelector('table.ContributionCalendar-grid')?.getBoundingClientRect().width ?? 0`,
   extracted: `(() => {
@@ -365,13 +365,17 @@ const main = async () => {
 
     // At least six seconds of samples (several weeks, empty ones included), then the next mixed week.
     for (let sample = 0; sample < 300 && !mixed; sample += 1) {
-      const framedNow = JSON.parse(await evaluate(PAGE.framedWeek));
+      const playingNow = JSON.parse(await evaluate(PAGE.playingWeek));
       const zeroNow = await evaluate(PAGE.zeroDaysAnimated);
 
-      samples.push({ ...framedNow, zeroNow });
-      // Far enough into a mixed week that the frame isn't about to move on.
-      if (samples.length >= 60 && framedNow.active > 0 && framedNow.inactive > 0 && samples.at(-2)?.weeks[0] === framedNow.weeks[0]) {
-        mixed = framedNow;
+      if (!playingNow) {
+        break;
+      }
+
+      samples.push({ ...playingNow, zeroNow });
+      // Far enough into a mixed week that the playhead isn't about to move on.
+      if (samples.length >= 60 && playingNow.active > 0 && playingNow.inactive > 0 && samples.at(-2)?.weeks[0] === playingNow.weeks[0]) {
+        mixed = playingNow;
       }
       await sleep(100);
     }
@@ -381,7 +385,7 @@ const main = async () => {
       await waitFor(`${PAGE.state} === 'paused'`, 3000);
       await sleep(200);
       await screenshot(`sparse${REDUCED_MOTION ? '-reduced-motion' : ''}${DARK ? '-dark' : ''}`);
-      mixed = JSON.parse(await evaluate(PAGE.framedWeek));
+      mixed = JSON.parse(await evaluate(PAGE.playingWeek));
     }
 
     const emptyWeekSamples = samples.filter(({ active }) => active === 0);
@@ -400,7 +404,7 @@ const main = async () => {
       emptyWeekSamples.length > 0 && emptyWeekSamples.every(({ activeLit, inactiveLit }) => activeLit === 0 && inactiveLit === 0),
       `${emptyWeekSamples.length} samples in empty weeks`,
     );
-    check('draws the frame only in the gaps on this calendar too', (await evaluate(PAGE.frameOverlap)) <= 0.01);
+    check('keeps the playhead bar off the cells on this calendar too', (await evaluate(PAGE.barOverlap)) === 0);
     await clickControl(1);
     await waitFor(`${PAGE.state} === 'idle'`, 3000);
     await sleep(200);
@@ -445,29 +449,36 @@ const main = async () => {
     // Pause and resume.
     await clickControl(0);
     check('pauses', (await waitFor(`${PAGE.state} === 'paused'`, 3000)) === true);
-    // Taken while paused, so the frame isn't caught halfway between two weeks.
+    // Taken while paused, so the screenshot shows a settled moment.
     await sleep(200);
     await screenshot(`playing${REDUCED_MOTION ? '-reduced-motion' : ''}${DARK ? '-dark' : ''}`);
     const pausedAt = await evaluate(PAGE.playheadX);
-    const framed = JSON.parse(await evaluate(PAGE.framedWeek));
+    const playing = JSON.parse(await evaluate(PAGE.playingWeek));
     check(
-      "lights exactly the framed week's days with contributions, and none of its other days",
-      framed.weeks.length === 1 && framed.activeLit === framed.active && framed.inactiveLit === 0,
-      `week ${framed.weeks.join(',')}: ${framed.activeLit}/${framed.active} active days lit, ${framed.inactiveLit}/${framed.inactive} empty days lit`,
+      "lights exactly the playing week's days with contributions, and none of its other days",
+      playing.weeks.length === 1 && playing.activeLit === playing.active && playing.inactiveLit === 0,
+      `week ${playing.weeks.join(',')}: ${playing.activeLit}/${playing.active} active days lit, ${playing.inactiveLit}/${playing.inactive} empty days lit`,
     );
     const current = JSON.parse(await evaluate(PAGE.currentWeeks));
-    const framedWeek = Number(framed.weeks[0]);
+    const playingWeek = Number(playing.weeks[0]);
     check(
       'lights no week but the one that is playing now',
-      current.weeks.length === 0 ? framed.active === 0 : current.weeks.length === 1 && current.weeks[0] === framedWeek,
-      JSON.stringify({ ...current, framedWeek }),
+      current.weeks.length === 0 ? playing.active === 0 : current.weeks.length === 1 && current.weeks[0] === playingWeek,
+      JSON.stringify({ ...current, playingWeek }),
     );
-    const overlap = await evaluate(PAGE.frameOverlap);
-    check('draws the frame only in the gaps, never over a cell', overlap <= 0.01, `deepest overlap ${overlap?.toFixed(3)} px`);
-    const lefts = await evaluate(PAGE.columnLefts);
-    const pitch = (lefts.at(-1) - lefts[0]) / (lefts.length - 1);
-    const frameWidth = await evaluate(`parseFloat(document.querySelector('[data-contribution-music="playhead"]').style.width)`);
-    check('sizes the playhead to one week column', Math.abs(frameWidth - pitch) < 0.5, `frame ${frameWidth?.toFixed(2)} px, column ${pitch.toFixed(2)} px`);
+    const [red, green, blue] = (playing.colour.match(/[\d.]+/g) ?? []).map(Number);
+    check(
+      'shows a thin purple bar, with no frame or glow',
+      playing.barWidth > 0 && playing.barWidth <= 2 && blue > green && red > green && playing.border === '0px' && playing.shadow === 'none',
+      `${playing.barWidth.toFixed(2)} px, ${playing.colour}, border ${playing.border}, shadow ${playing.shadow}`,
+    );
+    check(
+      'puts the bar at the left edge of the playing week, spanning its seven rows',
+      playing.clearRight > 0 && playing.clearRight < 2 && (playing.clearLeft === null || playing.clearLeft > 0)
+        && Math.abs(playing.barTop - playing.gridTop) < 0.5 && Math.abs(playing.barBottom - playing.gridBottom) < 0.5,
+      `clear ${playing.clearLeft?.toFixed(2)} px left, ${playing.clearRight.toFixed(2)} px right; bar ${playing.barTop.toFixed(1)}–${playing.barBottom.toFixed(1)}, rows ${playing.gridTop.toFixed(1)}–${playing.gridBottom.toFixed(1)}`,
+    );
+    check('keeps the bar off the cells', (await evaluate(PAGE.barOverlap)) === 0);
     await sleep(1200);
     check('holds the playhead while paused', (await evaluate(PAGE.playheadX)) === pausedAt);
     await clickControl(0);
