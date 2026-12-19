@@ -2,11 +2,16 @@
 // given times on the audio clock, into sessions that can be cut off or left to ring out.
 //
 // One engine owns at most one AudioContext, created on first use, so the page never collects
-// contexts. Each playback gets its own session bus into the shared master gain, so stopping one
-// playback silences and releases only its own nodes.
+// contexts. Each playback gets its own session bus into the shared master gain (the volume), which
+// feeds a gentle compressor and then a fixed makeup gain. Stopping one playback silences and
+// releases only its own nodes.
 
 const SILENCE = 0.0001;
 const DEFAULT_VOLUME = 0.7;
+// Makeup gain after the compressor: a fixed lift of the whole mix, the same for every note, so the
+// balance within each chord is unchanged. Renders of busy calendars peaked near −10 dBFS before
+// this, so +2.5 dB leaves several dB of headroom below clipping.
+export const OUTPUT_GAIN_DB = 2.5;
 const VOLUME_SMOOTHING_SECONDS = 0.03;
 const STOP_FADE_SECONDS = 0.06;
 const UNLOCK_TIMEOUT_MS = 1500;
@@ -65,8 +70,15 @@ export const createAudioEngine = ({
 
       limiter.threshold.value = -12;
       limiter.ratio.value = 4;
+
+      // After the compressor rather than before it, so the lift is uniform instead of being
+      // partly squeezed back out of the louder chords.
+      const output = context.createGain();
+
+      output.gain.value = 10 ** (OUTPUT_GAIN_DB / 20);
       master.connect(limiter);
-      limiter.connect(context.destination);
+      limiter.connect(output);
+      output.connect(context.destination);
     }
 
     return context;
