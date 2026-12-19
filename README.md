@@ -2,7 +2,7 @@
 
 A browser extension that plays your GitHub contribution calendar as music. Press play beside the calendar, and each week becomes a chord while the active days light up.
 
-> ⏳ Not published yet. It's in review on Firefox Add-ons, so for now you load it manually.
+> Not published yet. It's in review on Firefox Add-ons, so for now you load it manually.
 
 ## Run it
 
