@@ -22,6 +22,7 @@ const PACKAGE = args.includes('--package') ? resolve(args[args.indexOf('--packag
 const SCREENSHOT_DIR = args.includes('--screenshots') ? resolve(args[args.indexOf('--screenshots') + 1]) : null;
 const BUSY_USER = 'torvalds';
 const EMPTY_USER = 'octocat';
+const SPARSE_USER = 'gaearon';
 const ORGANISATION = 'mozilla';
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -137,7 +138,7 @@ const PAGE = {
       lefts.add(Math.round((r.left + r.width / 2 - c.offsetWidth / 2 - origin) * 100) / 100);
     });
     return [...lefts].sort((a, b) => a - b); })()`,
-  // The week inside the playhead's frame, how many real days it has, and how many of them are lit.
+  // The week inside the playhead's frame: its days with and without contributions, and which are lit.
   framedWeek: `(() => {
     const p = document.querySelector('[data-contribution-music="playhead"]');
     const table = document.querySelector('table.ContributionCalendar-grid');
@@ -151,11 +152,43 @@ const PAGE = {
       return centre > left && centre < right;
     });
     const weeks = new Set(inFrame.map((cell) => cell.dataset.ix));
-    const lit = inFrame.filter((cell) => cell.getAnimations().length > 0).length;
-    return JSON.stringify({ weeks: [...weeks], days: inFrame.length, lit });
+    const isLit = (cell) => cell.getAnimations().length > 0;
+    const active = inFrame.filter((cell) => cell.dataset.level !== '0');
+    const inactive = inFrame.filter((cell) => cell.dataset.level === '0');
+    return JSON.stringify({
+      weeks: [...weeks],
+      active: active.length,
+      activeLit: active.filter(isLit).length,
+      inactive: inactive.length,
+      inactiveLit: inactive.filter(isLit).length,
+    });
   })()`,
-  // Weeks with an effect still in progress (a glow or an outline, not a trail), and where the
-  // frame and those weeks' cells are.
+  // Days without contributions that have any animation on them. Must always be 0.
+  zeroDaysAnimated: `([...document.querySelectorAll('table.ContributionCalendar-grid td[data-level="0"]')]
+    .filter((cell) => cell.getAnimations().length > 0).length)`,
+  // How far the frame's inner edges reach into any cell (0 when it stays in the gaps).
+  frameOverlap: `(() => {
+    const p = document.querySelector('[data-contribution-music="playhead"]');
+    if (!p) return null;
+    const outer = p.getBoundingClientRect();
+    const border = parseFloat(getComputedStyle(p).borderLeftWidth);
+    const inner = { left: outer.left + border, right: outer.right - border, top: outer.top + border, bottom: outer.bottom - border };
+    let worst = 0;
+    document.querySelectorAll('table.ContributionCalendar-grid td[data-date]').forEach((cell) => {
+      // The cell's own box, unscaled by any glow.
+      const r = cell.getBoundingClientRect();
+      const cx = r.left + r.width / 2; const cy = r.top + r.height / 2;
+      const w = cell.offsetWidth; const h = cell.offsetHeight;
+      const c = { left: cx - w / 2, right: cx + w / 2, top: cy - h / 2, bottom: cy + h / 2 };
+      const overlapX = Math.min(c.right, outer.right) - Math.max(c.left, outer.left);
+      const overlapY = Math.min(c.bottom, outer.bottom) - Math.max(c.top, outer.top);
+      if (overlapX <= 0 || overlapY <= 0) return;
+      // The cell is under the frame's box: it must sit entirely inside the inner edges.
+      worst = Math.max(worst, inner.left - c.left, c.right - inner.right, inner.top - c.top, c.bottom - inner.bottom);
+    });
+    return worst;
+  })()`,
+  // Weeks with a glow still in progress, and where the frame and those weeks' cells are.
   currentWeeks: `(() => {
     const table = document.querySelector('table.ContributionCalendar-grid');
     const p = document.querySelector('[data-contribution-music="playhead"]');
@@ -318,6 +351,61 @@ const main = async () => {
     await sleep(500);
     check('ignores clicks on the disabled play button', (await evaluate(PAGE.state)) === 'idle');
 
+    // ------------------------------------------------------------ A sparse profile
+    // Weeks here mix days with and without contributions, and some are empty, so it shows whether
+    // empty days are left alone.
+    console.log(`\ngithub.com/${SPARSE_USER}`);
+    await navigate(SPARSE_USER);
+    await waitFor(`${PAGE.hosts} === 1`);
+    await clickControl(0);
+    await waitFor(`${PAGE.state} === 'playing'`, 5000);
+
+    const samples = [];
+    let mixed = null;
+
+    // At least six seconds of samples (several weeks, empty ones included), then the next mixed week.
+    for (let sample = 0; sample < 300 && !mixed; sample += 1) {
+      const framedNow = JSON.parse(await evaluate(PAGE.framedWeek));
+      const zeroNow = await evaluate(PAGE.zeroDaysAnimated);
+
+      samples.push({ ...framedNow, zeroNow });
+      // Far enough into a mixed week that the frame isn't about to move on.
+      if (samples.length >= 60 && framedNow.active > 0 && framedNow.inactive > 0 && samples.at(-2)?.weeks[0] === framedNow.weeks[0]) {
+        mixed = framedNow;
+      }
+      await sleep(100);
+    }
+
+    if (mixed) {
+      await clickControl(0);
+      await waitFor(`${PAGE.state} === 'paused'`, 3000);
+      await sleep(200);
+      await screenshot(`sparse${REDUCED_MOTION ? '-reduced-motion' : ''}${DARK ? '-dark' : ''}`);
+      mixed = JSON.parse(await evaluate(PAGE.framedWeek));
+    }
+
+    const emptyWeekSamples = samples.filter(({ active }) => active === 0);
+    check(
+      'never animates an empty day, sampled through the song',
+      samples.every(({ zeroNow, inactiveLit }) => zeroNow === 0 && inactiveLit === 0),
+      `${samples.length} samples, worst ${Math.max(...samples.map(({ zeroNow }) => zeroNow))} empty days animated`,
+    );
+    check(
+      "lights exactly the active days of a week that mixes active and empty days",
+      Boolean(mixed) && mixed.activeLit === mixed.active && mixed.inactiveLit === 0,
+      mixed ? `week ${mixed.weeks[0]}: ${mixed.activeLit}/${mixed.active} active lit, ${mixed.inactiveLit}/${mixed.inactive} empty lit` : 'no mixed week found',
+    );
+    check(
+      'lights nothing in weeks without contributions',
+      emptyWeekSamples.length > 0 && emptyWeekSamples.every(({ activeLit, inactiveLit }) => activeLit === 0 && inactiveLit === 0),
+      `${emptyWeekSamples.length} samples in empty weeks`,
+    );
+    check('draws the frame only in the gaps on this calendar too', (await evaluate(PAGE.frameOverlap)) <= 0.01);
+    await clickControl(1);
+    await waitFor(`${PAGE.state} === 'idle'`, 3000);
+    await sleep(200);
+    check('restores the sparse calendar when stopped', (await evaluate(`${PAGE.playheads} + ${PAGE.cellAnimations}`)) === 0);
+
     // ------------------------------------------------------------ A busy profile
     console.log(`\ngithub.com/${BUSY_USER}`);
     await navigate(BUSY_USER);
@@ -335,8 +423,14 @@ const main = async () => {
     await sleep(2500);
 
     const x1 = await evaluate(PAGE.playheadX);
-    await sleep(1000);
+    // Sampled through a second of playback, across week changes.
+    let zeroDaysTouched = 0;
+    for (let sample = 0; sample < 10; sample += 1) {
+      zeroDaysTouched = Math.max(zeroDaysTouched, await evaluate(PAGE.zeroDaysAnimated));
+      await sleep(100);
+    }
     const x2 = await evaluate(PAGE.playheadX);
+    check('never animates a day without contributions', zeroDaysTouched === 0, `${zeroDaysTouched} zero-contribution days animated`);
 
     check('moves the playhead across the calendar', x2 > x1, `${x1?.toFixed(1)} → ${x2?.toFixed(1)}`);
     check('animates the cells as their notes play', (await evaluate(PAGE.cellAnimations)) > 0);
@@ -357,16 +451,19 @@ const main = async () => {
     const pausedAt = await evaluate(PAGE.playheadX);
     const framed = JSON.parse(await evaluate(PAGE.framedWeek));
     check(
-      'frames exactly one week, with every one of its days lit together',
-      framed.weeks.length === 1 && framed.days > 0 && framed.lit === framed.days,
-      `week ${framed.weeks.join(',')}: ${framed.lit}/${framed.days} days lit`,
+      "lights exactly the framed week's days with contributions, and none of its other days",
+      framed.weeks.length === 1 && framed.activeLit === framed.active && framed.inactiveLit === 0,
+      `week ${framed.weeks.join(',')}: ${framed.activeLit}/${framed.active} active days lit, ${framed.inactiveLit}/${framed.inactive} empty days lit`,
     );
     const current = JSON.parse(await evaluate(PAGE.currentWeeks));
+    const framedWeek = Number(framed.weeks[0]);
     check(
-      'frames the week that is playing now',
-      current.weeks.length === 1 && current.lefts[0] > current.frame && current.lefts[0] < current.frame + current.frameWidth,
-      JSON.stringify(current),
+      'lights no week but the one that is playing now',
+      current.weeks.length === 0 ? framed.active === 0 : current.weeks.length === 1 && current.weeks[0] === framedWeek,
+      JSON.stringify({ ...current, framedWeek }),
     );
+    const overlap = await evaluate(PAGE.frameOverlap);
+    check('draws the frame only in the gaps, never over a cell', overlap <= 0.01, `deepest overlap ${overlap?.toFixed(3)} px`);
     const lefts = await evaluate(PAGE.columnLefts);
     const pitch = (lefts.at(-1) - lefts[0]) / (lefts.length - 1);
     const frameWidth = await evaluate(`parseFloat(document.querySelector('[data-contribution-music="playhead"]').style.width)`);
@@ -484,7 +581,7 @@ const main = async () => {
       await waitFor(`${PAGE.state} === 'playing'`, 3000);
       check('plays to the end', (await waitFor(`${PAGE.state} === 'idle'`, 90000)) === true);
       await sleep(2600);
-      check('fades the calendar back afterwards', (await evaluate(`${PAGE.playheads} + ${PAGE.cellAnimations}`)) === 0);
+      check('puts the calendar back afterwards', (await evaluate(`${PAGE.playheads} + ${PAGE.cellAnimations}`)) === 0);
     }
 
     check('logged no warnings or errors throughout', problems().length === 0, problems().join(' | '));
