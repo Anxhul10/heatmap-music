@@ -62,11 +62,8 @@ export const mountCalendarPlayer = ({
   const player = createPlayer({
     engine,
     ...(timers && { timers }),
-    onNote: (note) => visualizer.noteOn(note),
-    onProgress: (progress) => {
-      visualizer.progress(progress);
-      controls.setProgress(progress);
-    },
+    onStep: (step) => visualizer.step(step),
+    onProgress: (progress) => controls.setProgress(progress),
     onStateChange: (state) => {
       if (state === PlayerState.PLAYING) {
         if (visualizer.isRunning) {
