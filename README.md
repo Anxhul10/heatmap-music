@@ -1,10 +1,10 @@
 # GitHub Contribution Music
 
 A Firefox extension that plays a GitHub profile's contribution calendar as music, right on the
-calendar. Press play beside the legend: each day becomes a note, a playhead sweeps across the
-weeks, and every active day lights up as its note sounds.
+calendar. Press play beside the legend: each week becomes a chord of its seven days, a frame
+moves from week to week, and the week's cells light up together as its chord sounds.
 
-![The player beside the calendar legend, mid-song, with the playhead crossing early January](docs/screenshots/playing.png)
+![The player beside the calendar legend, paused mid-song, with the frame on a week in early January and that week's cells lit](docs/screenshots/playing.png)
 
 ![The same calendar in GitHub's dark theme](docs/screenshots/playing-dark.png)
 
@@ -16,15 +16,17 @@ GitHub; no GitLab code is used.
 - **A player that looks like part of GitHub**: play/pause, stop, elapsed time and volume, sized
   to sit beside the calendar legend. It takes its colours from GitHub's theme variables, so it
   follows GitHub's themes (light and dark are checked).
-- **Music from the actual data**: one note per active day, in a pentatonic scale, so notes that
-  sound together never clash. Busier days are louder, longer and brighter; quiet days are rests.
+- **Music from the actual data**: one chord per week, with a note for each active day, in a
+  pentatonic scale, so the notes never clash. Busier days are louder, longer and brighter; quiet
+  days add no note, and a week with no activity is a silent beat.
   The key, scale and tempo come from the calendar itself, and the same calendar always gives the
   same song.
-- **Synchronized visuals**: the playhead and cell glows follow the audio clock, so they stay in
-  time even when the tab is busy. The part already played keeps a faint trail, which fades when the
+- **Synchronized visuals**: the frame and the cell glows follow the audio clock, and move to the
+  next week only when its chord starts. All of a week's cells light at once: active days glow,
+  empty days get a faint outline. The part already played keeps a faint trail, which fades when the
   song ends.
-- **Respects your settings**: with *reduce motion* turned on, the playhead steps from week to week
-  and cells only brighten. The controls are real buttons and a slider, with labels, visible focus
+- **Respects your settings**: with *reduce motion* turned on, cells only brighten, with no scaling
+  or halo, and the frame has no glow. The controls are real buttons and a slider, with labels, visible focus
   outlines and spoken status updates ("Playing", "Paused", "Stopped").
 - **Private**: it reads the calendar already on the page. No account, no token, no network
   requests, no data collection, and no permission beyond running on `github.com`.
@@ -46,17 +48,19 @@ may run on `github.com` (Extensions → GitHub Contribution Music → Permission
 
 ## How the music is made
 
-The song walks the calendar column by column, a week at a time, giving each day a time slot, so it
-lasts exactly one slot per cell:
+The song walks the calendar column by column. Each week is one step of the song: its seven days
+sound together as one chord, then the song moves on to the next week. A song has exactly one step
+per calendar column:
 
 | Calendar | Music |
 |---|---|
-| Weekday (row) | Pitch: adjacent steps of a pentatonic scale, with Sunday (the top row) highest, so each week is a falling run |
-| Activity level / exact count | Loudness, note length, and timbre (a pluck for levels 1–2, a bell for 3–4). Exact counts, when available, separate days that share a level |
-| A week's total | Raises the whole week by up to two scale steps |
+| Week (column) | One step: a chord of its active days, held for the length of the step |
+| Weekday (row) | The day's chord tone: rows are two pentatonic scale steps apart, with Sunday (the top row) highest |
+| Activity level / exact count | Loudness, note length, and timbre (a pluck for levels 1–2, a bell for 3–4). Exact counts, when available, separate days that share a level. A week's notes are balanced, so a full week isn't louder than a sparse one |
+| A week's total | Raises the whole chord by up to two scale steps |
 | Every four weeks | A bar, with a soft bass note on a fixed progression if the bar has any activity |
-| Inactive days, padding | Rests that keep their slot, so the timing matches the calendar |
-| Share of active days | Scale (minor → suspended → major pentatonic) and tempo (8–12 days per second) |
+| Inactive days, padding | No note. A week with no activity is a silent step that still takes its time, so the timing matches the calendar |
+| Share of active days | Scale (minor → suspended → major pentatonic) and tempo (1.15–1.7 weeks per second, so a year lasts 31–46 s) |
 | Where the activity fell | Key |
 
 Exact counts come from the calendar's tooltips. They are used only when every day's count can be
@@ -80,7 +84,7 @@ src/
     player.js            scheduling on the audio clock; play, pause, resume, stop
   visualizer/  draws, never makes music
     geometry.js          unrounded column measurement
-    playhead.js          the one element added over the calendar
+    playhead.js          the one element added over the calendar: a frame around the week
     cell-effects.js      Web Animations on GitHub's cells, all cancellable
     calendar-visualizer.js
   ui/        controls.js + styles.css (shadow DOM, extension-owned stylesheet)

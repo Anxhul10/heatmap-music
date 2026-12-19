@@ -176,20 +176,40 @@ script, no network. All data is read from the page the user is already viewing.
 
 ## 6. As built (phases 3–5)
 
-**Music.** `music-generator.js` gives each calendar cell its own time slot (one week = 7 slots).
-This is different from GitLab, which plays each week as a chord. Separate slots let every active
-day light its own cell exactly when its note sounds, and the playhead crosses each column as its
-week plays. A whole year takes 31–46 s (8–12 days per second, slower for fuller calendars).
-Voices are synthesized from scratch: a triangle pluck, an inharmonic sine bell and a triangle bass,
-mixed through a gentle compressor. Rendering a dense year with `scripts/render-song.mjs` peaks
-at about −10 dBFS, with no clipping and no non-finite samples.
+**Music (weekly playback).** `music-generator.js` makes each calendar week one step of the song.
+The week's active days sound together as a chord, held for the step; the song then moves to the
+next week. The rows are chord tones two pentatonic scale steps apart, Sunday highest. Each note's
+velocity is divided by √(active days in the week), so full weeks aren't louder than sparse ones,
+and a separate `strength` (0–1) carries how busy the day was, for the visuals. A whole year takes
+31–46 s (1.15–1.7 weeks per second, slower for fuller calendars).
 
-**Playback.** `player.js` schedules notes up to 1.2 s ahead on the audio clock, so Firefox's 1 s
-timer throttling in background tabs doesn't cause gaps. A frame loop reports each day's note once
-the clock reaches it, and drops reports more than 0.25 s late, so a tab coming back from the
-background doesn't light dozens of cells at once. Pause suspends the AudioContext, which freezes
-the clock that the music and visuals share. Every playback has a token, and every async
-continuation (the unlock, resume, a listener's re-entrant stop) checks it.
+An earlier build gave every day its own time slot (7 per week) and swept a thin bar across each
+column. It was replaced with weekly steps so that a week is heard and seen as one unit.
+
+Voices are synthesized from scratch: a triangle pluck, an inharmonic sine bell and a triangle bass,
+mixed through a gentle compressor. Rendering a dense year with `scripts/render-song.mjs` peaks at
+about −10 dBFS, with no clipping and no non-finite samples.
+
+**Playback.** `player.js` groups the notes into one bucket per step, empty weeks included, and
+schedules each step's notes for the same start time. It schedules up to 1.2 s ahead on the audio
+clock, so Firefox's 1 s timer throttling in background tabs doesn't cause gaps.
+
+A frame loop reports each step (`onStep({ step, notes })`) once the clock reaches it, and only the
+current step: weeks passed while frames were stopped (a hidden tab) are skipped. Pause suspends the
+AudioContext, which freezes the clock that the music and visuals share, so the current week holds.
+
+Every playback has a token, and every async continuation (the unlock, resume, a listener's
+re-entrant stop) checks it.
+
+**Visuals (weekly).** The playhead is a frame around the playing week's column, sized from the
+measured column pitch. It jumps to the next column when that week's step is reported, with no
+slide, because a slide would trail the chord that is already sounding.
+
+All of the week's real cells are animated in the same call: active days glow by their `strength`,
+and days without contributions get a faint inner outline for the week. Padding cells are skipped.
+
+Columns are measured from cell centres, using the smallest cell size. A glowing cell is scaled
+about its centre, and a re-measure on resize mid-song must not mistake it for a wider column.
 
 **Page lifecycle.**
 - One engine per page, and only one calendar plays at a time.
