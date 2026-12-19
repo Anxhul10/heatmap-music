@@ -138,25 +138,27 @@ const PAGE = {
       lefts.add(Math.round((r.left + r.width / 2 - c.offsetWidth / 2 - origin) * 100) / 100);
     });
     return [...lefts].sort((a, b) => a - b); })()`,
-  // The week whose column starts just right of the playhead bar: its days with and without
-  // contributions, which are lit, and where the bar is relative to the cells.
+  // The week the playhead bar is in: the column whose left edge (the middle of the gap before it)
+  // the bar has most recently passed. Its days with and without contributions, which are lit, how
+  // far through the week the bar is (0 at the week's edge), and the bar's own look and placement.
   playingWeek: `(() => {
     const p = document.querySelector('[data-contribution-music="playhead"]');
     const table = document.querySelector('table.ContributionCalendar-grid');
     if (!p || !table) return null;
     const bar = p.getBoundingClientRect();
+    const barCentre = bar.left + bar.width / 2;
     // Each cell's own box, unscaled by any glow.
     const boxes = [...table.querySelectorAll('td[data-date]')].map((cell) => {
       const r = cell.getBoundingClientRect();
       const cx = r.left + r.width / 2; const cy = r.top + r.height / 2;
       return { cell, left: cx - cell.offsetWidth / 2, right: cx + cell.offsetWidth / 2, top: cy - cell.offsetHeight / 2, bottom: cy + cell.offsetHeight / 2 };
     });
-    const after = boxes.filter(({ left }) => left >= bar.right - 0.01);
-    if (!after.length) return null;
-    const columnLeft = Math.min(...after.map(({ left }) => left));
+    const lefts = [...new Set(boxes.map(({ left }) => Math.round(left * 10) / 10))].sort((a, b) => a - b);
+    const pitch = (lefts.at(-1) - lefts[0]) / (lefts.length - 1);
+    const gap = pitch - boxes[0].cell.offsetWidth;
+    const passed = lefts.filter((left) => left - gap / 2 <= barCentre + 0.05);
+    const columnLeft = passed.length ? passed.at(-1) : lefts[0];
     const column = boxes.filter(({ left }) => Math.abs(left - columnLeft) < 0.5);
-    const before = boxes.filter(({ right }) => right <= bar.left + 0.01);
-    const previousRight = before.length ? Math.max(...before.map(({ right }) => right)) : null;
     const isLit = ({ cell }) => cell.getAnimations().length > 0;
     const active = column.filter(({ cell }) => cell.dataset.level !== '0');
     const inactive = column.filter(({ cell }) => cell.dataset.level === '0');
@@ -166,8 +168,10 @@ const PAGE = {
       activeLit: active.filter(isLit).length,
       inactive: inactive.length,
       inactiveLit: inactive.filter(isLit).length,
-      clearRight: columnLeft - bar.right,
-      clearLeft: previousRight === null ? null : bar.left - previousRight,
+      // 0 at the week's left edge, approaching 1 at the next week's.
+      fraction: (barCentre - (columnLeft - gap / 2)) / pitch,
+      pitch,
+      x: barCentre,
       barWidth: bar.width,
       barTop: bar.top,
       barBottom: bar.bottom,
@@ -176,12 +180,18 @@ const PAGE = {
       colour: getComputedStyle(p).backgroundColor,
       border: getComputedStyle(p).borderLeftWidth,
       shadow: getComputedStyle(p).boxShadow,
+      transition: getComputedStyle(p).transitionDuration,
+      // What a click on the bar would land on.
+      clickTarget: (() => {
+        const target = document.elementFromPoint(barCentre, bar.top + bar.height / 2);
+        return target === p ? 'playhead' : target?.tagName ?? null;
+      })(),
     });
   })()`,
   // Days without contributions that have any animation on them. Must always be 0.
   zeroDaysAnimated: `([...document.querySelectorAll('table.ContributionCalendar-grid td[data-level="0"]')]
     .filter((cell) => cell.getAnimations().length > 0).length)`,
-  // How far the playhead bar reaches into any cell (0 when it stays in the gaps).
+  // How far the playhead bar reaches into any cell (0 when it is in a gap, as at a week's edge).
   barOverlap: `(() => {
     const p = document.querySelector('[data-contribution-music="playhead"]');
     if (!p) return null;
@@ -404,7 +414,9 @@ const main = async () => {
       emptyWeekSamples.length > 0 && emptyWeekSamples.every(({ activeLit, inactiveLit }) => activeLit === 0 && inactiveLit === 0),
       `${emptyWeekSamples.length} samples in empty weeks`,
     );
-    check('keeps the playhead bar off the cells on this calendar too', (await evaluate(PAGE.barOverlap)) === 0);
+    if (REDUCED_MOTION) {
+      check('keeps the playhead bar off the cells on this calendar too', (await evaluate(PAGE.barOverlap)) === 0);
+    }
     await clickControl(1);
     await waitFor(`${PAGE.state} === 'idle'`, 3000);
     await sleep(200);
@@ -427,14 +439,33 @@ const main = async () => {
     await sleep(2500);
 
     const x1 = await evaluate(PAGE.playheadX);
-    // Sampled through a second of playback, across week changes.
+    // Sampled through two seconds of playback, across several week changes.
     let zeroDaysTouched = 0;
-    for (let sample = 0; sample < 10; sample += 1) {
+    const travel = [];
+    for (let sample = 0; sample < 40; sample += 1) {
       zeroDaysTouched = Math.max(zeroDaysTouched, await evaluate(PAGE.zeroDaysAnimated));
-      await sleep(100);
+      travel.push(JSON.parse(await evaluate(PAGE.playingWeek)));
+      await sleep(50);
     }
     const x2 = await evaluate(PAGE.playheadX);
     check('never animates a day without contributions', zeroDaysTouched === 0, `${zeroDaysTouched} zero-contribution days animated`);
+
+    const steps = travel.slice(1).map((sample, index) => sample.x - travel[index].x);
+    const pitchNow = travel[0].pitch;
+    if (REDUCED_MOTION) {
+      check(
+        "keeps the bar on each week's left edge, jumping from week to week",
+        travel.every(({ fraction }) => Math.abs(fraction) < 0.02),
+        `fractions ${Math.min(...travel.map(({ fraction }) => fraction)).toFixed(3)}–${Math.max(...travel.map(({ fraction }) => fraction)).toFixed(3)}`,
+      );
+    } else {
+      check(
+        'moves the bar smoothly through each week, never backwards or by a whole week at once',
+        travel.some(({ fraction }) => fraction > 0.15 && fraction < 0.85)
+          && steps.every((step) => step >= -0.01 && step < 0.6 * pitchNow),
+        `largest step ${Math.max(...steps).toFixed(2)} px of a ${pitchNow.toFixed(2)} px week; mid-week samples ${travel.filter(({ fraction }) => fraction > 0.15 && fraction < 0.85).length}/${travel.length}`,
+      );
+    }
 
     check('moves the playhead across the calendar', x2 > x1, `${x1?.toFixed(1)} → ${x2?.toFixed(1)}`);
     check('animates the cells as their notes play', (await evaluate(PAGE.cellAnimations)) > 0);
@@ -473,12 +504,21 @@ const main = async () => {
       `${playing.barWidth.toFixed(2)} px, ${playing.colour}, border ${playing.border}, shadow ${playing.shadow}`,
     );
     check(
-      'puts the bar at the left edge of the playing week, spanning its seven rows',
-      playing.clearRight > 0 && playing.clearRight < 2 && (playing.clearLeft === null || playing.clearLeft > 0)
-        && Math.abs(playing.barTop - playing.gridTop) < 0.5 && Math.abs(playing.barBottom - playing.gridBottom) < 0.5,
-      `clear ${playing.clearLeft?.toFixed(2)} px left, ${playing.clearRight.toFixed(2)} px right; bar ${playing.barTop.toFixed(1)}–${playing.barBottom.toFixed(1)}, rows ${playing.gridTop.toFixed(1)}–${playing.gridBottom.toFixed(1)}`,
+      'keeps the bar spanning the seven rows',
+      Math.abs(playing.barTop - playing.gridTop) < 0.5 && Math.abs(playing.barBottom - playing.gridBottom) < 0.5,
+      `bar ${playing.barTop.toFixed(1)}–${playing.barBottom.toFixed(1)}, rows ${playing.gridTop.toFixed(1)}–${playing.gridBottom.toFixed(1)}`,
     );
-    check('keeps the bar off the cells', (await evaluate(PAGE.barOverlap)) === 0);
+    check(
+      REDUCED_MOTION ? "puts the bar at the playing week's left edge" : "puts the bar between the playing week's left edge and the next week's",
+      REDUCED_MOTION ? Math.abs(playing.fraction) < 0.02 : playing.fraction > -0.02 && playing.fraction < 1,
+      `${(playing.fraction * 100).toFixed(1)}% through week ${playing.weeks[0]}`,
+    );
+    check('has no CSS transition, so it follows the audio clock exactly', playing.transition === '0s', playing.transition);
+    check('lets clicks through to the calendar', playing.clickTarget !== 'playhead', `a click lands on ${playing.clickTarget}`);
+    if (REDUCED_MOTION) {
+      // Resting on a week's edge, the bar is in the gap, clear of every cell.
+      check('keeps the bar off the cells at the week edge', (await evaluate(PAGE.barOverlap)) === 0);
+    }
     await sleep(1200);
     check('holds the playhead while paused', (await evaluate(PAGE.playheadX)) === pausedAt);
     await clickControl(0);
