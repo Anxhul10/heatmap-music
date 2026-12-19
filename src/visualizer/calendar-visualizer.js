@@ -1,11 +1,15 @@
-import { columnEdge, measureColumns } from './geometry.js';
+import { columnEdge, edgeAtPosition, measureColumns } from './geometry.js';
 import { createPlayhead } from './playhead.js';
 import { createCellEffects } from './cell-effects.js';
 
-// Shows a song's progress on its calendar, a week at a time: when the player reports that a week
-// has started, the playhead moves to that week's left edge and the week's days with contributions light
-// up. Days without contributions are left exactly as GitHub draws them. It generates no music and
-// plays no audio.
+// Shows a song's progress on its calendar. The playhead is a progress indicator: it travels
+// smoothly across each week, from that week's left edge to the next week's, following the
+// player's progress reports, which come from the audio clock on every frame. So it reaches each
+// week's edge just as that week's chord starts. With reduced motion it doesn't travel: it jumps
+// to each week's edge as the week starts.
+//
+// When a week starts, its days with contributions light up. Days without contributions are left
+// exactly as GitHub draws them. It generates no music and plays no audio.
 
 const MAX_LEVEL = 4;
 
@@ -54,7 +58,10 @@ export const createCalendarVisualizer = ({
     });
   };
 
-  const move = (current) => current.playhead.moveTo(columnEdge(current.layout, current.week));
+  const move = (current) =>
+    current.playhead.moveTo(
+      current.reducedMotion ? columnEdge(current.layout, current.week) : edgeAtPosition(current.layout, current.position),
+    );
 
   const layOut = (current) => {
     current.layout = measureColumns(container, cells);
@@ -84,7 +91,10 @@ export const createCalendarVisualizer = ({
       const current = {
         playhead: createPlayhead({ container }),
         effects: createCellEffects({ reducedMotion }),
+        reducedMotion,
         week: 0,
+        // How far through the song the playhead is, in weeks (fractional).
+        position: 0,
         layout: null,
         observer: null,
       };
@@ -107,10 +117,9 @@ export const createCalendarVisualizer = ({
       run = current;
     },
     /**
-     * A week has started playing: move the playhead to its left edge, put the previous week's cells
-     * back, and light
-     * this week's days that have contributions. `notes` are its days' notes, as the player reports
-     * them; they set how strongly each day glows.
+     * A week has started playing: put the previous week's cells back and light this week's days
+     * that have contributions. `notes` are its days' notes, as the player reports them; they set
+     * how strongly each day glows. With reduced motion, the playhead jumps to the week's edge.
      */
     step: ({ step, notes }) => {
       if (!run || step < 0 || step >= cells.length) {
@@ -118,8 +127,24 @@ export const createCalendarVisualizer = ({
       }
 
       run.week = step;
-      move(run);
+
+      if (run.reducedMotion) {
+        move(run);
+      }
+
       run.effects.lightWeek(activeDaysOf(step, notes), weekMs);
+    },
+    /**
+     * Moves the playhead to `position` (0–1 through the song), as the player reports it from the
+     * audio clock on every frame. Reports stop while paused, so the playhead holds still.
+     */
+    progress: ({ position }) => {
+      if (!run || run.reducedMotion) {
+        return;
+      }
+
+      run.position = Math.min(Math.max(position, 0), 1) * song.stepCount;
+      move(run);
     },
     pause: () => run?.effects.pause(),
     resume: () => run?.effects.resume(),
