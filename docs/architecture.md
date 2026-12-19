@@ -188,12 +188,19 @@ column. It was replaced with weekly steps so that a week is heard and seen as on
 
 Voices are synthesized from scratch: a triangle pluck, an inharmonic sine bell and a triangle bass.
 The output chain is session bus → master gain (the volume slider, 0.7 by default) → compressor
-(threshold −12 dB, ratio 4) → makeup gain (+2.5 dB, `OUTPUT_GAIN_DB`) → speakers.
+(threshold −12 dB, ratio 4) → makeup gain (+4 dB, `OUTPUT_GAIN_DB`) → speakers.
 
 The makeup gain sits after the compressor so the lift is uniform and doesn't change the balance
-within a chord. Before it was added, renders of a dense year with `scripts/render-song.mjs` peaked
-at about −10 dBFS, with no clipping and no non-finite samples. So +2.5 dB should leave peaks near
-−7.5 dBFS at the default volume, but that hasn't been re-rendered yet.
+within a chord. It is the only fixed gain stage: raising loudness means adjusting it, not adding
+another.
+
+Headroom estimate (not re-rendered since the makeup gain was added or raised):
+- With no makeup gain, a render of a dense year with `scripts/render-song.mjs` at the default
+  volume peaked at about −10 dBFS, with no clipping and no non-finite samples.
+- With +4 dB, peaks should be near −6 dBFS at the default volume.
+- At full volume the master adds 3.1 dB before the compressor, which takes back much of that on
+  the loud chords. That should leave a few dB of margin below 0 dBFS, including for the short
+  transients the compressor's attack lets through.
 
 **Playback.** `player.js` groups the notes into one bucket per step, empty weeks included, and
 schedules each step's notes for the same start time. It schedules up to 1.2 s ahead on the audio
@@ -207,9 +214,20 @@ Every playback has a token, and every async continuation (the unlock, resume, a 
 re-entrant stop) checks it.
 
 **Visuals (weekly, active days only).** The playhead is a thin purple bar (Primer's
-`--fgColor-done`) at the left edge of the playing week: in the middle of the gap before the week's
-column, spanning the seven rows. It jumps to the next week's edge when that week's step is
-reported, with no slide, because a slide would trail the chord that is already sounding.
+`--fgColor-done`) spanning the seven rows. It is a continuous progress indicator.
+
+The player reports progress from the audio clock on every animation frame. The visualizer turns
+that into a fractional week (`position × stepCount`) and places the bar in proportion between that
+week's left edge (the middle of the gap before its column) and the next week's
+(`edgeAtPosition`). So the bar is exactly on a week's edge when that week's chord starts, and
+crosses the week while it plays.
+
+There is no CSS transition and no timer of its own. Every position comes from the audio clock, so
+the bar can't drift from the music, and it freezes while paused, because the clock and the
+progress reports stop.
+
+With reduced motion, progress reports don't move the bar. It jumps to each week's edge when that
+week's step is reported.
 
 Only days with contributions are animated. A day counts as active by its exact count when the
 calendar has counts, otherwise by its level, using the calendar data rather than the week index.
@@ -219,12 +237,15 @@ and scale more), then settles back over the second half of the week. When the ne
 the previous week's glows are cancelled, so only one week is ever lit. There is no trail, halo or
 end-of-song fade.
 
-The bar is the gap minus 1 px wide (at most 2 px), so it leaves clear space on both sides and never
-covers a cell. It ignores the pointer, so the cells stay clickable. It has no glow, because a halo
+The bar is the gap minus 1 px wide (at most 2 px). At a week's edge it sits in the gap, clear of
+the cells on both sides. While travelling it crosses the playing week's column, covering a strip
+the bar's width at any moment. That is inherent in a continuous indicator. It ignores the pointer,
+so the cells stay clickable. It has no glow, because a halo
 would tint the neighbouring cells, including days without contributions. The glow's scale on
 active days (at most 1.24×) stays within GitHub's 3 px gap as well.
 
-Earlier weekly builds framed the whole column with a rectangle. That was replaced with the bar.
+Earlier weekly builds framed the whole column with a rectangle, then used a bar that jumped from
+edge to edge; the jumping bar is kept for reduced motion.
 
 An earlier weekly build also lit every day of the column, giving empty days a faint outline. That
 misrepresented the heatmap, so it was removed.

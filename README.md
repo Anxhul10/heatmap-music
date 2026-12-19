@@ -5,7 +5,7 @@ calendar. Press play beside the legend: each week becomes a chord of its seven d
 bar moves from week to week, and the week's days with contributions light up as its chord sounds.
 Days without contributions are never touched.
 
-![The player paused mid-song on a sparse calendar: the purple bar is at the left edge of a week in February, its two active days are lit, and its five empty days look exactly as GitHub draws them](docs/screenshots/sparse.png)
+![The player paused mid-song on a sparse calendar: the purple bar is crossing a week in February, its two active days are lit, and its five empty days look exactly as GitHub draws them](docs/screenshots/sparse.png)
 
 ![The same calendar in GitHub's dark theme](docs/screenshots/sparse-dark.png)
 
@@ -22,15 +22,17 @@ GitHub; no GitLab code is used.
   days add no note, and a week with no activity is a silent beat.
   The key, scale and tempo come from the calendar itself, and the same calendar always gives the
   same song.
-- **Synchronized visuals**: the playhead (a thin purple bar at the left edge of the playing week)
-  and the cell glows follow the audio clock, and move to the
-  next week only when its chord starts. Only the playing week's days with contributions glow,
-  busier days more strongly. Days without contributions keep their exact GitHub look: they are
-  never animated, and the bar sits in the gap between columns, never over a cell. When
-  the next week starts, the previous week goes back to normal; a week without contributions
-  lights nothing.
-- **Respects your settings**: with *reduce motion* turned on, active days only brighten, with no
-  scaling. The controls are real buttons and a slider, with labels, visible focus
+- **Synchronized visuals**: the playhead, a thin purple bar, works like a music player's progress
+  indicator. It travels smoothly across each week, from that week's left edge to the next, and
+  reaches each week's edge just as its chord starts. Its position comes from the audio clock on
+  every frame, so it holds still while paused. Only the playing week's days with contributions
+  glow, busier days more strongly. Days without contributions are never animated. As the bar
+  crosses a week it passes over a thin strip of that week's cells, but it ignores the mouse, so
+  the cells stay clickable. When the next week starts, the previous week goes back to normal; a
+  week without contributions lights nothing.
+- **Respects your settings**: with *reduce motion* turned on, the bar doesn't travel. It jumps to
+  each week's left edge, where it sits in the gap between columns, and active days only brighten,
+  with no scaling. The controls are real buttons and a slider, with labels, visible focus
   outlines and spoken status updates ("Playing", "Paused", "Stopped").
 - **Private**: it reads the calendar already on the page. No account, no token, no network
   requests, no data collection, and no permission beyond running on `github.com`.
@@ -88,7 +90,7 @@ src/
     player.js            scheduling on the audio clock; play, pause, resume, stop
   visualizer/  draws, never makes music
     geometry.js          unrounded column measurement
-    playhead.js          the one element added over the calendar: a purple bar at the week's left edge
+    playhead.js          the one element added over the calendar: a purple progress bar
     cell-effects.js      Web Animations on GitHub's cells, all cancellable
     calendar-visualizer.js
   ui/        controls.js + styles.css (shadow DOM, extension-owned stylesheet)
