@@ -9,9 +9,15 @@
 const SILENCE = 0.0001;
 const DEFAULT_VOLUME = 0.7;
 // Makeup gain after the compressor: a fixed lift of the whole mix, the same for every note, so the
-// balance within each chord is unchanged. Renders of busy calendars peaked near −10 dBFS before
-// this, so +2.5 dB leaves several dB of headroom below clipping.
-export const OUTPUT_GAIN_DB = 2.5;
+// balance within each chord is unchanged.
+//
+// Headroom: with no makeup gain, a render of a busy calendar at the default volume (0.7) peaked
+// near −10 dBFS after the compressor, so +4 dB puts it near −6 dBFS. Turning the volume up to 1
+// adds 3.1 dB before the compressor, and the compressor (ratio 4 above −12 dB) takes back much of
+// that on the loud chords. That should leave full volume a few dB below clipping, with a margin for
+// the short transients the compressor's attack lets through. (These are estimates from that
+// render.)
+export const OUTPUT_GAIN_DB = 4;
 const VOLUME_SMOOTHING_SECONDS = 0.03;
 const STOP_FADE_SECONDS = 0.06;
 const UNLOCK_TIMEOUT_MS = 1500;
