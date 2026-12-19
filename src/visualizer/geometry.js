@@ -64,20 +64,20 @@ export const measureColumns = (container, cells) => {
 };
 
 /**
- * The box around week `week`'s column, gaps included: half the gap to each neighbour, so boxes of
- * neighbouring weeks meet without overlapping. Weeks past the end continue at the same step.
+ * The left edge of week `week`'s column, for the playhead: the middle of the gap before the
+ * column's cells, and how wide that gap is. Weeks past the end continue at the same step.
  *
- * @returns {{ left: number, width: number }}
+ * @returns {{ x: number, gap: number }}
  */
-export const columnBox = ({ lefts, step, cellWidth }, week) => {
+export const columnEdge = ({ lefts, step, cellWidth }, week) => {
   const gap = Math.max(step - cellWidth, 0);
 
   if (lefts.length === 0) {
-    return { left: 0, width: cellWidth + gap };
+    return { x: 0, gap };
   }
 
   const index = Math.max(week, 0);
   const left = index < lefts.length ? lefts[index] : lefts.at(-1) + (index - lefts.length + 1) * step;
 
-  return { left: left - gap / 2, width: cellWidth + gap };
+  return { x: left - gap / 2, gap };
 };
