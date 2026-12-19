@@ -1,6 +1,7 @@
 # GitHub Contribution Music — Architecture (Phase 1)
 
-Status: proposal, no code yet. Research date: 2026-12-19.
+Status: implemented (phases 1–5). Research date: 2026-12-19. Section 6 records how the build
+differed from this plan.
 
 ## 1. What the GitLab reference does
 
@@ -165,10 +166,41 @@ script, no network. All data is read from the page the user is already viewing.
 | R1 | Neither Firefox nor Chrome supports `"type":"module"` content scripts in MV3. | **Decided and verified (Phase 2):** a classic `loader.js` does `import(runtime.getURL('src/content/main.js'))`, with `src/*` in `web_accessible_resources`. It works in Firefox 161. `web-ext lint` gives one warning (`UNSAFE_VAR_ASSIGNMENT`) for the dynamic import; the path is a constant, so this is expected. |
 | R2 | GitHub DOM is undocumented and changes. | Selectors are concentrated in one adapter with strict validation, plus a fixture test per known variant. On failure we don't inject anything and we log one console warning. |
 | R3 | Exact counts only come from English tooltip text. | Parse defensively; any failure → levels-only mode. Never invent counts. |
-| R4 | Page CSP vs. extension styles in the shadow root. | Firefox exempts content-script-inserted extension resources from page CSP in most cases, but this must be verified live. Fallback: `<link>` to a `moz-extension://` stylesheet. |
-| R5 | Xray wrappers: calling `cell.animate()` with content-script keyframe objects. | WebIDL dictionaries should convert, but this must be verified live early (spike in Phase 2). |
-| R6 | Autoplay policy. | Create/resume the `AudioContext` only inside the click handler. Show a status message if it stays `suspended`. |
+| R4 | Page CSP vs. extension styles in the shadow root. | **Verified:** GitHub's CSP allows only `'unsafe-inline'` and `github.githubassets.com` for styles, but a `<link>` to `src/ui/styles.css` in the shadow root loads in Firefox 161. The playhead and the cell effects use the CSSOM and Web Animations, which CSP doesn't restrict. If the link ever fails, the controls fetch the same file and inline it. |
+| R5 | Xray wrappers: calling `cell.animate()` with content-script keyframe objects. | **Verified:** it works from the content script with no `cloneInto`. The page sees the animations through `getAnimations()`, which the live checks use. |
+| R6 | Autoplay policy. | **Done:** the context is created and resumed from the click. If it isn't running within 1.5 s, the player shows "Audio is blocked…" and goes idle. |
 | R7 | MV3 host permissions are user-revocable in Firefox. | Detect that the script isn't running (nothing to do) and document it in the README. |
-| R8 | Turbo cache restores stale DOM snapshots (with our button inside). | Strip our UI on `turbo:before-cache` and re-mount on `turbo:load` / mutation. |
+| R8 | Turbo cache restores stale DOM snapshots (with our button inside). | **Handled, but the plan wasn't enough:** profile tabs are Turbo *frame* navigations (`soft-nav:start`, `turbo:before-frame-render`), and they snapshot the page without firing `turbo:before-cache`. Going back then restored a dead copy of the controls next to the new ones (caught by the live checks). Now every mount first removes anything carrying `data-contribution-music` from that calendar's section. Full Turbo visits are still handled through `turbo:before-cache`. |
 | R9 | Narrow viewports scroll the calendar, and the scroller is GitHub's. | Scroll-follow only while playing, and leave scroll position alone afterwards. |
-| R10 | Users with an empty or very sparse year. | Below a minimum number of active days, show a disabled button with an explanatory tooltip instead of playing silence. |
+| R10 | Users with an empty or very sparse year. | **Done:** an empty calendar gets a disabled play button that says why. A sparse one still plays, with a bass note under each active bar so it doesn't sound like isolated blips. |
+
+## 6. As built (phases 3–5)
+
+**Music.** `music-generator.js` gives each calendar cell its own time slot (one week = 7 slots).
+This is different from GitLab, which plays each week as a chord. Separate slots let every active
+day light its own cell exactly when its note sounds, and the playhead crosses each column as its
+week plays. A whole year takes 31–46 s (8–12 days per second, slower for fuller calendars).
+Voices are synthesized from scratch: a triangle pluck, an inharmonic sine bell and a triangle bass,
+mixed through a gentle compressor. Rendering a dense year with `scripts/render-song.mjs` peaks
+at about −10 dBFS, with no clipping and no non-finite samples.
+
+**Playback.** `player.js` schedules notes up to 1.2 s ahead on the audio clock, so Firefox's 1 s
+timer throttling in background tabs doesn't cause gaps. A frame loop reports each day's note once
+the clock reaches it, and drops reports more than 0.25 s late, so a tab coming back from the
+background doesn't light dozens of cells at once. Pause suspends the AudioContext, which freezes
+the clock that the music and visuals share. Every playback has a token, and every async
+continuation (the unlock, resume, a listener's re-entrant stop) checks it.
+
+**Page lifecycle.**
+- One engine per page, and only one calendar plays at a time.
+- When the last calendar leaves the page, the AudioContext is closed (`engine.destroy()`). The
+  same happens on `pagehide`, which also covers entering the back-forward cache.
+- The watcher's unmount is the single cleanup path. It stops the player, disconnects the
+  ResizeObserver, cancels all cell animations and removes the playhead and controls.
+
+**Tests.**
+- Unit: Vitest and jsdom, with fakes at the browser boundary (Web Audio, `Element.animate`,
+  `ResizeObserver`, layout rectangles, `matchMedia`). The integration tests drive the real
+  modules through the controls.
+- Live: `scripts/check-live.mjs` has 31–33 checks, run in real Firefox over WebDriver BiDi with real
+  pointer input, against live GitHub.
