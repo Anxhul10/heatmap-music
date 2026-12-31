@@ -1,6 +1,6 @@
 # heatmap-music
 
-A browser extension that plays your GitHub contribution calendar as music. Press play beside the calendar, and each week becomes a chord while the active days light up.
+A browser extension that plays your GitHub contribution calendar as music. Press play beside the calendar, and each week becomes a chord while the active days light up. Click any day with contributions to hear its note on its own.
 
 > Not published yet. It's in review on Firefox Add-ons, so for now you load it manually.
 

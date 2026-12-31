@@ -84,6 +84,65 @@ describe('mountCalendarPlayer', () => {
       expect(host().dataset.state).toBe('idle');
     });
 
+    describe('when a day is clicked', () => {
+      const dayWhere = (test) => {
+        for (let w = 0; w < cells.length; w += 1) {
+          for (let d = 0; d < 7; d += 1) {
+            if (cells[w][d] && test(calendar.weeks[w][d])) {
+              return { week: w, weekday: d, cell: cells[w][d] };
+            }
+          }
+        }
+
+        throw new Error('No such day in the fixture.');
+      };
+      const noteOf = ({ week, weekday }) => player.song.notes.find((n) => n.week === week && n.weekday === weekday);
+      const click = async (cell) => {
+        cell.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+        await settle();
+      };
+
+      it("plays that day's note on its own, and lights the cell, without starting the song", async () => {
+        const day = dayWhere(({ count }) => count > 0);
+
+        await click(day.cell);
+
+        const frequencies = context().oscillators().map(({ frequency }) => frequency.value);
+        expect(frequencies[0]).toBeCloseTo(noteOf(day).frequency);
+        expect(animations.inEffectOn(day.cell)).toHaveLength(1);
+        expect(player.state).toBe('idle');
+      });
+
+      it('plays busier days with the brighter voice', async () => {
+        const quiet = dayWhere(({ level }) => level === 1);
+        const busy = dayWhere(({ level }) => level === 4);
+
+        await click(quiet.cell);
+        const quietCount = context().oscillators().length;
+        await click(busy.cell);
+
+        expect(quietCount).toBe(2);
+        expect(context().oscillators().length - quietCount).toBe(3);
+      });
+
+      it('plays nothing for a day without contributions', async () => {
+        await click(dayWhere(({ count }) => count === 0).cell);
+
+        expect(audio.instances.length === 0 || context().oscillators().length === 0).toBe(true);
+        expect(animations.inEffect()).toHaveLength(0);
+      });
+
+      it('stops listening once destroyed', async () => {
+        const day = dayWhere(({ count }) => count > 0);
+
+        player.destroy();
+        player = null;
+        await click(day.cell);
+
+        expect(audio.instances).toHaveLength(0);
+      });
+    });
+
     describe('when play is clicked', () => {
       beforeEach(async () => {
         button('toggle').click();

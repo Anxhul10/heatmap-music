@@ -3,6 +3,7 @@ import { generateSong } from '../music/music-generator.js';
 import { PlayerState, createPlayer } from '../music/player.js';
 import { createCalendarVisualizer } from '../visualizer/calendar-visualizer.js';
 import { createControls } from '../ui/controls.js';
+import { createCellPreview } from './cell-preview.js';
 import { log } from '../utils/log.js';
 
 // Puts a player on one calendar: it wires the song, the audio player, the visualizer and the
@@ -61,6 +62,14 @@ export const mountCalendarPlayer = ({
     ResizeObserverClass,
   });
   let controls = null;
+  // Clicking a day plays its note on its own, whether or not the song is playing.
+  const preview = createCellPreview({
+    table,
+    cells,
+    song,
+    engine,
+    reducedMotion: () => prefersReducedMotion(table.ownerDocument.defaultView),
+  });
 
   if (!legend) {
     log.warn('The calendar legend was not found; the player goes above the calendar instead.');
@@ -124,6 +133,7 @@ export const mountCalendarPlayer = ({
     stop: handle.stop,
     destroy: () => {
       player.destroy();
+      preview.destroy();
       visualizer.destroy();
       controls.destroy();
     },
@@ -132,5 +142,6 @@ export const mountCalendarPlayer = ({
       return player.state;
     },
     song,
+    playDay: preview.playDay,
   };
 };

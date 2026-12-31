@@ -186,6 +186,11 @@ and a separate `strength` (0–1) carries how busy the day was, for the visuals.
 An earlier build gave every day its own time slot (7 per week) and swept a thin bar across each
 column. It was replaced with weekly steps so that a week is heard and seen as one unit.
 
+Clicking a day with contributions plays that day's note on its own (`src/content/cell-preview.js`):
+the same pitch and voice as in the song, at the day's own strength rather than balanced against its
+week, in a short session of its own, with a brief glow on the cell. It works while the song plays or
+not, leaves GitHub's click handling alone, and ignores days without contributions.
+
 Voices are synthesized from scratch as marimba-like tones: a sine fundamental with quickly decaying
 overtones at ×4 and ×10 (a tuned marimba bar's partials), in a soft, a hard and a low bass variant.
 The output chain is session bus → master gain (the volume slider, 0.7 by default) → compressor
