@@ -1,6 +1,6 @@
 {
   "name": "github-contribution-music",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Firefox extension that plays a GitHub contribution calendar as music.",
   "license": "MIT",
