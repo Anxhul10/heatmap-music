@@ -62,11 +62,11 @@ per calendar column:
 |---|---|
 | Week (column) | One step: a chord of its active days, held for the length of the step |
 | Weekday (row) | The day's chord tone: rows are two pentatonic scale steps apart, with Sunday (the top row) highest |
-| Activity level / exact count | Loudness, note length, and timbre (a pluck for levels 1–2, a bell for 3–4). Exact counts, when available, separate days that share a level. A week's notes are balanced, so a full week isn't louder than a sparse one |
+| Activity level / exact count | Loudness, note length, and timbre (a soft marimba mallet for levels 1–2, a harder, brighter one for 3–4). Exact counts, when available, separate days that share a level. A week's notes are balanced, so a full week isn't louder than a sparse one |
 | A week's total | Raises the whole chord by up to two scale steps |
 | Every four weeks | A bar, with a soft bass note on a fixed progression if the bar has any activity |
 | Inactive days, padding | No note. A week with no activity is a silent step that still takes its time, so the timing matches the calendar |
-| Share of active days | Scale (minor → suspended → major pentatonic) and tempo (1.15–1.7 weeks per second, so a year lasts 31–46 s) |
+| Share of active days | Scale (minor → suspended → major pentatonic) and tempo (2.6–3.8 weeks per second, so a year lasts 14–20 s) |
 | Where the activity fell | Key |
 
 Exact counts come from the calendar's tooltips. They are used only when every day's count can be

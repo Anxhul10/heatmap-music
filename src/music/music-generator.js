@@ -26,10 +26,10 @@ export const DAYS_PER_WEEK = 7;
 export const MAX_LEVEL = 4;
 export const WEEKS_PER_BAR = 4;
 
-// Calm for full calendars, brisker for sparse ones, where silent weeks dominate. A year of 53
-// weeks lasts about 31 to 46 seconds.
-export const MIN_WEEKS_PER_SECOND = 1.15;
-export const MAX_WEEKS_PER_SECOND = 1.7;
+// Steadier for full calendars, brisker for sparse ones, where silent weeks dominate. A year of 53
+// weeks lasts about 14 to 20 seconds.
+export const MIN_WEEKS_PER_SECOND = 2.6;
+export const MAX_WEEKS_PER_SECOND = 3.8;
 
 // Below this share of active days the scale is minor; above the upper one, major.
 const SPARSE_DENSITY = 0.2;

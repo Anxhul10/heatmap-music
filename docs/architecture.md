@@ -181,12 +181,13 @@ The week's active days sound together as a chord, held for the step; the song th
 next week. The rows are chord tones two pentatonic scale steps apart, Sunday highest. Each note's
 velocity is divided by √(active days in the week), so full weeks aren't louder than sparse ones,
 and a separate `strength` (0–1) carries how busy the day was, for the visuals. A whole year takes
-31–46 s (1.15–1.7 weeks per second, slower for fuller calendars).
+14–20 s (2.6–3.8 weeks per second, slower for fuller calendars).
 
 An earlier build gave every day its own time slot (7 per week) and swept a thin bar across each
 column. It was replaced with weekly steps so that a week is heard and seen as one unit.
 
-Voices are synthesized from scratch: a triangle pluck, an inharmonic sine bell and a triangle bass.
+Voices are synthesized from scratch as marimba-like tones: a sine fundamental with quickly decaying
+overtones at ×4 and ×10 (a tuned marimba bar's partials), in a soft, a hard and a low bass variant.
 The output chain is session bus → master gain (the volume slider, 0.7 by default) → compressor
 (threshold −12 dB, ratio 4) → makeup gain (+4 dB, `OUTPUT_GAIN_DB`) → speakers.
 

@@ -64,7 +64,7 @@ describe('createPlayer', () => {
       const starts = context().oscillators().map(({ startTime }) => startTime);
       const firstWeekOscillators = starts.filter((time) => time === LEAD_IN);
 
-      // The pluck notes have one oscillator each, the bell notes two.
+      // The pluck notes have two oscillators each, the bell notes three.
       expect(firstWeekOscillators.length).toBeGreaterThanOrEqual(firstWeek.length);
       expect(new Set(starts)).toEqual(new Set([LEAD_IN, LEAD_IN + 2 * WEEK]));
     });

@@ -30,8 +30,8 @@ describe('generateSong', () => {
       expect(song.stepCount).toBe(53);
       expect(song.weekCount).toBe(53);
       expect(song.durationSeconds).toBeCloseTo(53 / song.weeksPerSecond);
-      expect(song.durationSeconds).toBeGreaterThan(25);
-      expect(song.durationSeconds).toBeLessThan(50);
+      expect(song.durationSeconds).toBeGreaterThan(13);
+      expect(song.durationSeconds).toBeLessThan(21);
     });
 
     it("plays every active day's note in its own week's step, all seven together", () => {

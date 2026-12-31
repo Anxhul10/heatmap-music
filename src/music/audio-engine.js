@@ -22,14 +22,20 @@ const VOLUME_SMOOTHING_SECONDS = 0.03;
 const STOP_FADE_SECONDS = 0.06;
 const UNLOCK_TIMEOUT_MS = 1500;
 
-// Each voice's timbre. Times are in seconds; `ring` is how long a note sounds past its length.
+// Each voice's timbre: all three are marimba-like, a sine bar struck by a mallet. A marimba's bars
+// are tuned so the first overtone sits two octaves up (×4) and the next near ×10; both are struck
+// bright and die away quickly, leaving the round fundamental. Times are in seconds; `ring` is how
+// long a note sounds past its length.
 export const VOICES = {
-  // Levels 1–2: a soft triangle pluck whose brightness fades as it decays.
-  pluck: { wave: 'triangle', gain: 0.3, attack: 0.004, ring: 0.25, brightness: [2600, 700] },
-  // Levels 3–4: a sine with an inharmonic overtone that dies away first, like a small bell.
-  bell: { wave: 'sine', gain: 0.24, attack: 0.003, ring: 0.9, brightness: [5000, 2500], overtone: { ratio: 2.76, gain: 0.35, decay: 0.25 } },
-  // Bars: a low, rounded tone that swells in and holds.
-  bass: { wave: 'triangle', gain: 0.2, attack: 0.08, ring: 0.35, brightness: [600, 400], sustain: true },
+  // Levels 1–2: a soft mallet, with only a faint ×4 overtone.
+  pluck: { wave: 'sine', gain: 0.34, attack: 0.002, ring: 0.35, brightness: [3200, 900], overtones: [{ ratio: 4, gain: 0.2, decay: 0.07 }] },
+  // Levels 3–4: a harder mallet, brighter on the strike and ringing a little longer.
+  bell: {
+    wave: 'sine', gain: 0.3, attack: 0.002, ring: 0.6, brightness: [6500, 1600],
+    overtones: [{ ratio: 4, gain: 0.38, decay: 0.12 }, { ratio: 10, gain: 0.1, decay: 0.04 }],
+  },
+  // Bars: a low marimba bar, struck softly and left to decay.
+  bass: { wave: 'sine', gain: 0.26, attack: 0.004, ring: 0.5, brightness: [1400, 450], overtones: [{ ratio: 4, gain: 0.15, decay: 0.15 }] },
 };
 
 export class AudioBlockedError extends Error {
@@ -122,9 +128,7 @@ export const createAudioEngine = ({
     const nodes = [filter, envelope];
     const parts = [{ ratio: 1, gain: 1, wave: voice.wave }];
 
-    if (voice.overtone) {
-      parts.push({ wave: 'sine', ...voice.overtone });
-    }
+    (voice.overtones ?? []).forEach((overtone) => parts.push({ wave: 'sine', ...overtone }));
 
     parts.forEach((part) => {
       const oscillator = context.createOscillator();

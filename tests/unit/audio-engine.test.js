@@ -82,10 +82,10 @@ describe('createAudioEngine', () => {
       expect(oscillator.frequency.value).toBe(440);
     });
 
-    it('adds an overtone to a bell', () => {
+    it('adds marimba overtones to a bell', () => {
       session.playNote(note({ voice: 'bell' }));
 
-      expect(context.oscillators().map(({ frequency }) => frequency.value)).toEqual([440, 440 * 2.76]);
+      expect(context.oscillators().map(({ frequency }) => frequency.value)).toEqual([440, 440 * 4, 440 * 10]);
     });
 
     it('plays louder notes louder', () => {
